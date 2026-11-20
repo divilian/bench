@@ -24,8 +24,12 @@ def parse_args(args=None):
 
 
 def choose_dv(columns):
-    # This will eventually let the user choose a column as their dv.
-    return "pts"
+    print("Choose a dependent variable:")
+    for num, col in enumerate(columns, start=1):
+        print(f"{num:3d}: {col}")
+    choice = int(input("> "))
+    return columns[choice-1]
+
 
 
 def main():
