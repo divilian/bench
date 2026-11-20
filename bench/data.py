@@ -2,6 +2,9 @@
 # data.py: loading CSVs, validating columns, preparing i.v.'s and d.v.'s
 import numpy as np
 import polars as pl
+from sklearn.model_selection import train_test_split
+
+from bench.types import Task
 
 
 def separate_Xy(
@@ -28,6 +31,27 @@ def split_cat_num_cols(df: pl.DataFrame) -> tuple[list[str], list[str]]:
         [c for c in df.columns if not df[c].dtype.is_numeric()],
         [c for c in df.columns if df[c].dtype.is_numeric()]
     )
+
+
+def extract_vault(
+    ivs: pl.DataFrame,
+    dv: np.ndarray,
+    task: Task, # needed to determine stratification
+    vault_size: float = .2,
+    random_state: int = 123,
+) -> tuple[pl.DataFrame, pl.DataFrame, np.ndarray, np.ndarray]:
+    """
+    Given the i.v.'s and the d.v., extract 20% (or so) of the values into a
+    "vault" test set that will never be looked at.
+    """
+    return train_test_split(
+        ivs,
+        dv,
+        test_size=vault_size,
+        stratify=dv if task == "classification" else None,
+        random_state=random_state,
+    )
+
 
 # Handling missing values.
 # Encoding categorical variables.

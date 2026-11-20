@@ -2,11 +2,14 @@
 # cli.py: argument parsing, interactive menus, orchestration
 import argparse
 from pathlib import Path
+from typing import get_args
 
 import polars as pl
 
+from bench.types import Task, TaskChoice
 
-def parse_args(args=None):
+
+def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Benchmark for general-purpose ML algorithm comparison."
     )
@@ -23,14 +26,14 @@ def parse_args(args=None):
     parser.add_argument(
         "--task",
         type=str,
-        choices=["auto", "classification", "regression"],
+        choices=get_args(TaskChoice),
         default="auto",
         help="Force classification or regression."
     )
     return parser.parse_args(args)
 
 
-def choose_dv(columns):
+def choose_dv(columns: list[str]) -> str:
     print("Choose a dependent variable:")
     for num, col in enumerate(columns, start=1):
         print(f"{num:3d}: {col}")
@@ -48,7 +51,7 @@ def choose_dv(columns):
             continue
 
 
-def determine_task(task_arg, column):
+def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
     if task_arg == "auto":
         return "regression" if column.dtype.is_numeric() else "classification"
     else:
