@@ -1,0 +1,6 @@
+[project]
+name = "bench"
+version = "0.1.0"
+
+[project.scripts]
+bench = "bench.cli:main"

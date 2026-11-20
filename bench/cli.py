@@ -1,0 +1,46 @@
+# Bench v1.0 -- general-purpose harness for comparing supervised ML algorithms
+# cli.py: argument parsing, interactive menus, orchestration
+import argparse
+from pathlib import Path
+
+import polars as pl
+
+
+def parse_args(args=None):
+    parser = argparse.ArgumentParser(
+        description="Benchmark for general-purpose ML algorithm comparison."
+    )
+    parser.add_argument(
+        "filename",
+        type=str,
+        help="Path to data set (only CSV supported currently)."
+    )
+    parser.add_argument(
+        "--dv",
+        type=str,
+        help="Name of dependent variable (must match data set header)."
+    )
+    return parser.parse_args(args)
+
+
+def choose_dv(columns):
+    # This will eventually let the user choose a column as their dv.
+    return "pts"
+
+
+def main():
+    args = parse_args()
+    if not Path(args.filename).is_file():
+        raise FileNotFoundError(f"No such file {args.filename}.")
+    if Path(args.filename).suffix.lower() != '.csv':
+        raise ValueError(f"Only .csv files are (currently) supported.")
+    df = pl.read_csv(args.filename)
+    if args.dv is None:
+        dv_name = choose_dv(df.columns)
+    else:
+        dv_name = args.dv
+
+    if dv_name not in df.columns:
+        raise ValueError(f"No such column {dv_name} in {args.filename}.")
+
+    print(f"Performing regression on {dv_name}...")
