@@ -23,6 +23,7 @@ def parse_args(args=None):
     parser.add_argument(
         "--task",
         type=str,
+        choices=["auto", "classification", "regression"],
         default="auto",
         help="Force classification or regression."
     )
@@ -33,8 +34,18 @@ def choose_dv(columns):
     print("Choose a dependent variable:")
     for num, col in enumerate(columns, start=1):
         print(f"{num:3d}: {col}")
-    choice = int(input("> "))
-    return columns[choice-1]
+    while True:
+        choice_str = input("> ")
+        try:
+            choice = int(choice_str)
+            if 0 < choice < len(columns)+1:
+                return columns[choice-1]
+            else:
+                print(f"(Please enter value between 1 and {len(columns)}.)")
+                continue
+        except (ValueError, TypeError):
+            print("(Please enter a whole number.)")
+            continue
 
 
 def determine_task(task_arg, column):
