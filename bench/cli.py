@@ -20,6 +20,12 @@ def parse_args(args=None):
         type=str,
         help="Name of dependent variable (must match data set header)."
     )
+    parser.add_argument(
+        "--task",
+        type=str,
+        default="auto",
+        help="Force classification or regression."
+    )
     return parser.parse_args(args)
 
 
@@ -30,6 +36,12 @@ def choose_dv(columns):
     choice = int(input("> "))
     return columns[choice-1]
 
+
+def determine_task(task_arg, column):
+    if task_arg == "auto":
+        return "regression" if column.dtype.is_numeric() else "classification"
+    else:
+        return task_arg
 
 
 def main():
@@ -47,4 +59,5 @@ def main():
     if dv_name not in df.columns:
         raise ValueError(f"No such column {dv_name} in {args.filename}.")
 
-    print(f"Performing regression on {dv_name}...")
+    task = determine_task(args.task, df[dv_name])
+    print(f"Performing {task} on {dv_name}...")
