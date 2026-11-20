@@ -6,6 +6,7 @@ from typing import get_args
 
 import polars as pl
 
+from bench.data import separate_Xy, extract_vault, split_cat_num_cols
 from bench.types import Task, TaskChoice
 
 
@@ -29,6 +30,12 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         choices=get_args(TaskChoice),
         default="auto",
         help="Force classification or regression."
+    )
+    parser.add_argument(
+        "--random_state",
+        type=int,
+        default=123,
+        help="Seed."
     )
     return parser.parse_args(args)
 
@@ -74,4 +81,15 @@ def main():
         raise ValueError(f"No such column {dv_name} in {args.filename}.")
 
     task = determine_task(args.task, df[dv_name])
+
+    X, y = separate_Xy(df, dv_name)
+    X_train_val, X_vault, y_train_val, y_vault = extract_vault(
+        X,
+        y,
+        task,
+        random_state=args.random_state,
+    )
+    cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
+
     print(f"Performing {task} on {dv_name}...")
+
