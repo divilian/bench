@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 from sklearn.model_selection import train_test_split
 
-from bench.types import Task
+from bench.bench_types import Task
 
 
 def separate_Xy(

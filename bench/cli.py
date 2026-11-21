@@ -7,7 +7,7 @@ from typing import get_args
 import polars as pl
 
 from bench.data import separate_Xy, extract_vault, split_cat_num_cols
-from bench.types import Task, TaskChoice
+from bench.bench_types import Task, TaskChoice
 
 
 def parse_args(args: list[str] | None = None) -> argparse.Namespace:
