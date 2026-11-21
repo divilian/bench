@@ -10,6 +10,14 @@ from bench.data import separate_Xy, extract_vault, split_cat_num_cols
 from bench.bench_types import Task, TaskChoice
 
 
+# ANSI codes for highlighting text.
+DIM = "\033[2m"
+IV = "\033[93m"
+DV = "\033[91m"
+TASK = "\033[1m"
+RESET = "\033[0m"
+
+
 def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Benchmark for general-purpose ML algorithm comparison."
@@ -51,12 +59,13 @@ def choose_dv(columns: list[str]) -> str:
     columns = sorted(columns)
     print("\nChoose a dependent variable:")
     for num, col in enumerate(columns, start=1):
-        print(f"{num:3d}: {col}")
+        print(f"{num:3d}: {IV}{col}{RESET}")
     while True:
         choice_str = input("d.v.> ")
         try:
             choice = int(choice_str)
             if 0 < choice < len(columns)+1:
+                print(f"Using {DV}{columns[choice-1]}{RESET} as d.v.")
                 return columns[choice-1]
             else:
                 print(f"(Please enter value between 1 and {len(columns)}.)")
@@ -73,9 +82,9 @@ def specify_omissions(columns: set[str]) -> set[str]:
         print("\nSpecify a column to omit by typing its number (or 0 if done):")
         for num, col in enumerate(columns, start=1):
             if num in nums_to_omit:
-                print(f"{num:3d}: --------")
+                print(f"{num:3d}: {DIM}{col} OMITTED{RESET}")
             else:
-                print(f"{num:3d}: {col}")
+                print(f"{num:3d}: {IV}{col}{RESET}")
         choice_str = input("omit> ")
         try:
             choice = int(choice_str)
@@ -117,7 +126,7 @@ def main():
 
     cols_to_omit = (
         args.omit if args.omit is not None
-        else list(specify_omissions(set(df.columns) - {dv_name}))
+        else list(specify_omissions(set(df.columns)))
     )
     df = df.drop(cols_to_omit)
 
@@ -140,8 +149,11 @@ def main():
     )
     cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
 
-    print(f"Performing {task} on {dv_name}, using:")
-    print("  (categorical) " + ", ".join(cat_col_names))
-    print("and numeric features:")
-    print("  (numeric) " + ", ".join(num_col_names))
+    print(f"\nPerforming {TASK}{task}{RESET} on {DV}{dv_name}{RESET}, using:")
+    if cat_col_names:
+        print(f"  {DIM}(cat){RESET} {IV}" + f"{RESET}, {IV}".join(cat_col_names) +
+            f"{RESET}")
+    if num_col_names:
+        print(f"  {DIM}(num){RESET} {IV}" + f"{RESET}, {IV}".join(num_col_names) +
+            f"{RESET}")
 
