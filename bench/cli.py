@@ -27,7 +27,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--task",
         type=str,
-        choices=get_args(TaskChoice),
+        choices=get_args(TaskChoice.__value__),
         default="auto",
         help="Force classification or regression."
     )
