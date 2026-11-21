@@ -32,6 +32,13 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         help="Force classification or regression."
     )
     parser.add_argument(
+        "--omit",
+        nargs="*",
+        default=None,
+        metavar="COLUMN",
+        help="Names of columns to exclude from analysis."
+    )
+    parser.add_argument(
         "--random_state",
         type=int,
         default=123,
@@ -41,17 +48,50 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
 
 
 def choose_dv(columns: list[str]) -> str:
-    print("Choose a dependent variable:")
+    columns = sorted(columns)
+    print("\nChoose a dependent variable:")
     for num, col in enumerate(columns, start=1):
         print(f"{num:3d}: {col}")
     while True:
-        choice_str = input("> ")
+        choice_str = input("d.v.> ")
         try:
             choice = int(choice_str)
             if 0 < choice < len(columns)+1:
                 return columns[choice-1]
             else:
                 print(f"(Please enter value between 1 and {len(columns)}.)")
+                continue
+        except (ValueError, TypeError):
+            print("(Please enter a whole number.)")
+            continue
+
+
+def specify_omissions(columns: set[str]) -> set[str]:
+    columns = sorted(columns)
+    nums_to_omit = set()
+    while True:
+        print("\nSpecify a column to omit by typing its number (or 0 if done):")
+        for num, col in enumerate(columns, start=1):
+            if num in nums_to_omit:
+                print(f"{num:3d}: --------")
+            else:
+                print(f"{num:3d}: {col}")
+        choice_str = input("omit> ")
+        try:
+            choice = int(choice_str)
+            if choice_str.strip().lower() == "done":
+                choice = 0
+            else:
+                choice = int(choice_str)
+            if choice == 0:
+                return {columns[cn-1] for cn in list(nums_to_omit)}
+            elif 0 < choice < len(columns)+1:
+                if choice not in nums_to_omit:
+                    nums_to_omit |= {choice}
+                else:
+                    nums_to_omit -= {choice}
+            else:
+                print(f"(Please enter value between 0 and {len(columns)}.)")
                 continue
         except (ValueError, TypeError):
             print("(Please enter a whole number.)")
@@ -66,12 +106,21 @@ def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
 
 
 def main():
+
     args = parse_args()
     if not Path(args.filename).is_file():
         raise FileNotFoundError(f"No such file {args.filename}.")
     if Path(args.filename).suffix.lower() != '.csv':
         raise ValueError(f"Only .csv files are (currently) supported.")
+
     df = pl.read_csv(args.filename)
+
+    cols_to_omit = (
+        args.omit if args.omit is not None
+        else list(specify_omissions(set(df.columns) - {dv_name}))
+    )
+    df = df.drop(cols_to_omit)
+
     if args.dv is None:
         dv_name = choose_dv(df.columns)
     else:
@@ -91,5 +140,8 @@ def main():
     )
     cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
 
-    print(f"Performing {task} on {dv_name}...")
+    print(f"Performing {task} on {dv_name}, using:")
+    print("  (categorical) " + ", ".join(cat_col_names))
+    print("and numeric features:")
+    print("  (numeric) " + ", ".join(num_col_names))
 
