@@ -3,6 +3,10 @@
 import numpy as np
 import polars as pl
 from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.pipeline import Pipeline
 
 from bench.bench_types import Task
 
@@ -53,7 +57,23 @@ def extract_vault(
     )
 
 
-# Handling missing values.
-# Encoding categorical variables.
-# Scaling numerical features when appropriate.
-# Creating a train/test split.
+def make_preprocessor(
+    cat_names: list[str],
+    num_names: list[str],
+) -> ColumnTransformer:
+    """
+    Construct and return an unfitted pipeline stage to perform general
+    preprocessing on the two types of input features.
+    """
+    cat_pipe = Pipeline([
+        ('num_imputer', SimpleImputer(strategy="median")),
+        ('one_hot_encoder', OneHotEncoder(handle_unknown="ignore")),
+    ])
+    num_pipe = Pipeline([
+        ('cat_imputer', SimpleImputer(strategy="most_frequent")),
+        ('scaler', StandardScaler()),
+    ])
+    return ColumnTransformer([
+        ('categorical', cat_pipe, cat_names),
+        ('numeric', num_pipe, num_names)
+    ])
