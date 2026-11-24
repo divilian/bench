@@ -7,10 +7,13 @@ from typing import Any
 
 import numpy as np
 import polars as pl
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, clone
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.model_selection import GridSearchCV, ParameterGrid
+from sklearn.neighbors import KNeighborsRegressor, KNeighborsClassifier
 from sklearn.pipeline import Pipeline
+from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
 
 from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar
@@ -82,9 +85,27 @@ def benchmark_regression(
         )
     preprocessor = make_preprocessor(cat_cols, num_cols)
 
+    # Special code for DT's: determine critical values of ccp_alpha.
+    tree = DecisionTreeRegressor(min_samples_leaf=5)
+    ccp_alphas = np.unique(
+        tree.cost_complexity_pruning_path(
+            clone(preprocessor).fit_transform(X_train_val),
+            y_train_val).ccp_alphas
+    )
+    ccp_alpha_indices = np.linspace(
+        0,
+        len(ccp_alphas) - 1,
+        min(20, len(ccp_alphas)),
+        dtype=int,
+    )
+
     # *Here is the list of regression algorithms and parameter settings.
     regressors = {
         LinearRegression(): {},
+        tree: {
+            'model__max_depth': range(1, 10),
+            'model__ccp_alpha': ccp_alphas[ccp_alpha_indices],
+        },
         Lasso(
             max_iter=int(1e6),
             tol=1e-5,
@@ -98,6 +119,7 @@ def benchmark_regression(
         ): {
             'model__alpha': np.logspace(-1, 5, 10)
         },
+
     }
 
     result_objs = []
