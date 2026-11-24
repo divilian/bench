@@ -13,7 +13,7 @@ from sklearn.model_selection import GridSearchCV, ParameterGrid
 from sklearn.pipeline import Pipeline
 
 from bench.data import make_preprocessor
-from bench.util import cv_progress
+from bench.util import fit_with_progress_bar
 
 
 NUM_CV_FOLDS = 10
@@ -31,21 +31,28 @@ def regress(
     X: np.ndarray,
     y: pl.Series,
     hyperparams: dict[str, Any],
-    progress_bar: tqdm,
+    label: str,
 ) -> tuple[dict[str, Any], dict[str, Any], BaseEstimator]:
+    """
+    Perform regression on the model passed (which, between you and me, is a
+    pipeline with various stages) on the given data, once for each distinct
+    value combination in hyperparams.
+
+    Return the stats from the best (by MSE) regressor in that set, along with
+    the hyperparams used and the estimator itself.
+    """
 
     grid = GridSearchCV(
         model,
         param_grid=hyperparams,
         scoring=['neg_mean_squared_error', 'r2'],
         refit='neg_mean_squared_error',
-        cv=10,
+        cv=NUM_CV_FOLDS,
         n_jobs=-1,
         verbose=0,
         return_train_score=True,
     )
-    with cv_progress(progress_bar):
-        grid.fit(X, y)
+    fit_with_progress_bar(grid, X, y, label=label)
     best_results = {
         key: value[grid.best_index_]
         for key, value in grid.cv_results_.items()
@@ -61,6 +68,13 @@ def benchmark_regression(
     *,
     seed: int,
 ) -> list[RegressionResult]:
+    """
+    Given a labeled training data set with (possibly) both categorical and
+    numeric columns, perform a variety of regression algorithms on it, and
+    return the (unordered) list of results. Each result will be for the best
+    hyperparamter settings (by CV MSE) for the corresponding algorithm.
+    """
+
     if X_train_val.shape[0] < NUM_CV_FOLDS * 2:
         raise ValueError(
             f"Data set too small! Need at least {NUM_CV_FOLDS*2} rows, " +
@@ -68,6 +82,7 @@ def benchmark_regression(
         )
     preprocessor = make_preprocessor(cat_cols, num_cols)
 
+    # *Here is the list of regression algorithms and parameter settings.
     regressors = {
         LinearRegression(): {},
         Lasso(
@@ -85,20 +100,19 @@ def benchmark_regression(
         },
     }
 
-    bars = [
-        tqdm(total=10 * len(ParameterGrid(params)),
-             desc=f"{type(
-                 model,
-             ).__name__:<25}", unit='fit', position=i, leave=True)
-        for i, (model, params) in enumerate(regressors.items())
-    ]
     result_objs = []
-    for (regressor, hyperparams), bar in zip(regressors.items(), bars):
+    for regressor, hyperparams in regressors.items():
         pipe = Pipeline([
             ('preprocessor', preprocessor),
             ('model', regressor),
         ])
-        results = regress(pipe, X_train_val, y_train_val, hyperparams, bar)
+        results = regress(
+            pipe,
+            X_train_val,
+            y_train_val,
+            hyperparams,
+            label=type(regressor).__name__,
+        )
         metrics = results[0]
         hypers = {
             k.replace('model__', ''): (
@@ -114,6 +128,4 @@ def benchmark_regression(
                 mean_r2=metrics['mean_test_r2'],
             )
         )
-    for bar in bars:
-        bar.close()
     return result_objs
