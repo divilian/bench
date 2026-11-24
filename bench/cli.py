@@ -8,6 +8,7 @@ import polars as pl
 
 from bench.data import separate_Xy, extract_vault, split_cat_num_cols
 from bench.bench_types import Task, TaskChoice
+from bench.regression import benchmark_regression
 
 
 # ANSI codes for highlighting text.
@@ -47,10 +48,10 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         help="Names of columns to exclude from analysis."
     )
     parser.add_argument(
-        "--random_state",
+        "--seed",
         type=int,
         default=123,
-        help="Seed."
+        help="RNG seed."
     )
     return parser.parse_args(args)
 
@@ -146,15 +147,26 @@ def main():
         X,
         y,
         task,
-        random_state=args.random_state,
+        random_state=args.seed,
     )
     cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
 
     print(f"\nPerforming {TASK}{task}{RESET} on {DV}{dv_name}{RESET}, using:")
     if cat_col_names:
-        print(f"  {DIM}(cat){RESET} {IV}" + f"{RESET}, {IV}".join(cat_col_names) +
-            f"{RESET}")
+        print(f"  {DIM}(cat){RESET} {IV}" +
+            f"{RESET}, {IV}".join(cat_col_names) + f"{RESET}")
     if num_col_names:
-        print(f"  {DIM}(num){RESET} {IV}" + f"{RESET}, {IV}".join(num_col_names) +
-            f"{RESET}")
+        print(f"  {DIM}(num){RESET} {IV}" +
+            f"{RESET}, {IV}".join(num_col_names) + f"{RESET}")
 
+    if task == "regression":
+        result = benchmark_regression(
+            X_train_val,
+            y_train_val,
+            cat_col_names,
+            num_col_names,
+            seed=args.seed,
+        )
+        print(f"result: {result}")
+    else:
+        print("Sorry, classification not implemented yet.")
