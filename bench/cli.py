@@ -1,10 +1,12 @@
 # Bench v1.0 -- general-purpose harness for comparing supervised ML algorithms
 # cli.py: argument parsing, interactive menus, orchestration
 import argparse
+import shutil
 from pathlib import Path
 from typing import get_args
 
 import polars as pl
+import numpy as np
 
 from bench.data import separate_Xy, extract_vault, split_cat_num_cols
 from bench.bench_types import Task, TaskChoice
@@ -116,6 +118,11 @@ def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
 
 def main():
 
+    # Show tables as wide as possible, and other display tweaks.
+    pl.Config.set_tbl_width_chars(shutil.get_terminal_size().columns)
+    pl.Config.set_fmt_str_lengths(100)
+    pl.Config.set_float_precision(4)
+
     args = parse_args()
     if not Path(args.filename).is_file():
         raise FileNotFoundError(f"No such file {args.filename}.")
@@ -160,13 +167,29 @@ def main():
             f"{RESET}, {IV}".join(num_col_names) + f"{RESET}")
 
     if task == "regression":
-        result = benchmark_regression(
+        results = benchmark_regression(
             X_train_val,
             y_train_val,
             cat_col_names,
             num_col_names,
             seed=args.seed,
         )
-        print(f"result: {result}")
+
+        table = pl.DataFrame([
+            {
+                "Model": result.model_name,
+                "Hyperparameters": ", ".join(
+                    f"{name}={value:.4g}"
+                    if isinstance(value, (float, np.floating))
+                    else f"{name}={value}"
+                    for name, value in result.hyperparams.items()
+                ) or "—",
+                "CV MSE": float(result.mean_mse),
+                "CV R²": float(result.mean_r2),
+            }
+            for result in results
+        ]).sort("CV MSE")
+        print(table)
+
     else:
         print("Sorry, classification not implemented yet.")
