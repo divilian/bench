@@ -57,7 +57,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
 
 def choose_dv(columns: list[str]) -> str:
     columns = sorted(columns)
-    print("\nChoose a dependent variable:")
+    print("\nChoose your dependent variable:")
     for num, col in enumerate(columns, start=1):
         print(f"{num:3d}: {IV}{col}{RESET}")
     while True:
@@ -79,7 +79,7 @@ def specify_omissions(columns: set[str]) -> set[str]:
     columns = sorted(columns)
     nums_to_omit = set()
     while True:
-        print("\nSpecify a column to omit by typing its number (or 0 if done):")
+        print("\nSpecify columns to *omit* (0 or (d)one when done):")
         for num, col in enumerate(columns, start=1):
             if num in nums_to_omit:
                 print(f"{num:3d}: {DIM}{col} OMITTED{RESET}")
@@ -87,11 +87,10 @@ def specify_omissions(columns: set[str]) -> set[str]:
                 print(f"{num:3d}: {IV}{col}{RESET}")
         choice_str = input("omit> ")
         try:
-            choice = int(choice_str)
-            if choice_str.strip().lower() == "done":
-                choice = 0
-            else:
-                choice = int(choice_str)
+            choice = (
+                0 if choice_str.strip().lower().startswith('d')
+                else int(choice_str)
+            )
             if choice == 0:
                 return {columns[cn-1] for cn in list(nums_to_omit)}
             elif 0 < choice < len(columns)+1:
@@ -124,12 +123,6 @@ def main():
 
     df = pl.read_csv(args.filename)
 
-    cols_to_omit = (
-        args.omit if args.omit is not None
-        else list(specify_omissions(set(df.columns)))
-    )
-    df = df.drop(cols_to_omit)
-
     if args.dv is None:
         dv_name = choose_dv(df.columns)
     else:
@@ -137,6 +130,14 @@ def main():
 
     if dv_name not in df.columns:
         raise ValueError(f"No such column {dv_name} in {args.filename}.")
+
+    cols_to_omit = (
+        args.omit if args.omit is not None
+        else list(specify_omissions(set(df.columns) - {dv_name}))
+    )
+    if dv_name in cols_to_omit:
+        raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
+    df = df.drop(cols_to_omit)
 
     task = determine_task(args.task, df[dv_name])
 

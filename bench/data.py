@@ -66,11 +66,11 @@ def make_preprocessor(
     preprocessing on the two types of input features.
     """
     cat_pipe = Pipeline([
-        ('num_imputer', SimpleImputer(strategy="median")),
+        ('cat_imputer', SimpleImputer(strategy="most_frequent")),
         ('one_hot_encoder', OneHotEncoder(handle_unknown="ignore")),
     ])
     num_pipe = Pipeline([
-        ('cat_imputer', SimpleImputer(strategy="most_frequent")),
+        ('num_imputer', SimpleImputer(strategy="median")),
         ('scaler', StandardScaler()),
     ])
     return ColumnTransformer([
