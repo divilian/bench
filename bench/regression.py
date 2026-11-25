@@ -19,7 +19,7 @@ from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
 from sklearn.utils.validation import check_is_fitted
 
 from bench.data import make_preprocessor
-from bench.util import fit_with_progress_bar
+from bench.util import fit_with_progress_bar, regression_progress_bars
 
 
 NUM_CV_FOLDS = 10
@@ -273,6 +273,8 @@ def regress(
     y: pl.Series,
     hyperparams: dict[str, Any],
     label: str,
+    *,
+    bar: tqdm | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], BaseEstimator]:
     """
     Perform regression on the model passed (which, between you and me, is a
@@ -292,7 +294,7 @@ def regress(
         verbose=0,
         return_train_score=True,
     )
-    fit_with_progress_bar(grid, X, y, label=label)
+    fit_with_progress_bar(grid, X, y, label=label, bar=bar)
     best_results = {
         key: value[grid.best_index_]
         for key, value in grid.cv_results_.items()
@@ -330,35 +332,41 @@ def benchmark_regression(
         algorithm_ids=algorithm_ids,
     )
     result_objs = []
-    for algorithm_id, (regressor, hyperparams) in regressors.items():
-        preprocessing = (
-            'passthrough' if isinstance(regressor, ForwardSubset)
-            else preprocessor
-        )
-        pipe = Pipeline([
-            ('preprocessor', preprocessing),
-            ('model', regressor),
-        ])
-        results = regress(
-            pipe,
-            X_train_val,
-            y_train_val,
-            hyperparams,
-            label=algorithm_id
-        )
-        metrics = results[0]
-        hypers = {
-            k.removeprefix('model__').removeprefix('estimator__'): (
-                float(np.round(v, 4)) if isinstance(v, Number) else v
+    param_grids = (
+        (algorithm_id, hyperparams)
+        for algorithm_id, (_, hyperparams) in regressors.items()
+    )
+    with regression_progress_bars(param_grids, cv=NUM_CV_FOLDS) as bars:
+        for algorithm_id, (regressor, hyperparams) in regressors.items():
+            preprocessing = (
+                'passthrough' if isinstance(regressor, ForwardSubset)
+                else preprocessor
             )
-            for k, v in results[1].items()
-        }
-        result_objs.append(
-            RegressionResult(
-                model_name=algorithm_id,
-                hyperparams=hypers,
-                mean_mse=-metrics['mean_test_neg_mean_squared_error'],
-                mean_r2=metrics['mean_test_r2'],
+            pipe = Pipeline([
+                ('preprocessor', preprocessing),
+                ('model', regressor),
+            ])
+            results = regress(
+                pipe,
+                X_train_val,
+                y_train_val,
+                hyperparams,
+                label=algorithm_id,
+                bar=bars[algorithm_id],
             )
-        )
+            metrics = results[0]
+            hypers = {
+                k.removeprefix('model__').removeprefix('estimator__'): (
+                    float(np.round(v, 4)) if isinstance(v, Number) else v
+                )
+                for k, v in results[1].items()
+            }
+            result_objs.append(
+                RegressionResult(
+                    model_name=algorithm_id,
+                    hyperparams=hypers,
+                    mean_mse=-metrics['mean_test_neg_mean_squared_error'],
+                    mean_r2=metrics['mean_test_r2'],
+                )
+            )
     return result_objs
