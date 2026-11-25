@@ -310,6 +310,7 @@ def benchmark_regression(
     *,
     seed: int,
     algorithm_ids: set[str] | None = None,
+    quick: bool = False,
 ) -> list[RegressionResult]:
     """
     Given a labeled training data set with (possibly) both categorical and
@@ -331,6 +332,14 @@ def benchmark_regression(
         seed=seed,
         algorithm_ids=algorithm_ids,
     )
+    if quick:
+        regressors = {
+            algorithm_id: (
+                regressor,
+                {name: values[:1] for name, values in hyperparams.items()},
+            )
+            for algorithm_id, (regressor, hyperparams) in regressors.items()
+        }
     result_objs = []
     param_grids = (
         (algorithm_id, hyperparams)

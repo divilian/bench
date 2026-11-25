@@ -58,17 +58,22 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--only-algs",
-        nargs="*",
-        default=None,
+        nargs="+",
+        choices=sorted(list(REGRESSOR_FACTORIES.keys())),
         metavar="ALG",
-        help="Algorithms to run."
+        help="Algorithms to run. Choose from %(choices)s."
     )
     parser.add_argument(
         "--skip-algs",
-        nargs="*",
-        default=None,
+        nargs="+",
+        choices=sorted(list(REGRESSOR_FACTORIES.keys())),
         metavar="ALG",
-        help="Algorithms to skip."
+        help="Algorithms to skip. Choose from %(choices)s."
+    )
+    parser.add_argument(
+        "--quick", "-q",
+        action="store_true",
+        help="Use only the first value of each hyperparameter in each grid."
     )
     return parser.parse_args(args)
 
@@ -217,6 +222,7 @@ def main():
             num_col_names,
             seed=args.seed,
             algorithm_ids=algorithm_ids,
+            quick=args.quick,
         )
 
         table = pl.DataFrame([
