@@ -16,6 +16,7 @@ from sklearn.model_selection import (
 )
 from sklearn.neighbors import KNeighborsRegressor, KNeighborsClassifier
 from sklearn.pipeline import Pipeline
+from sklearn.svm import SVR
 from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
 from sklearn.utils.validation import check_is_fitted
 
@@ -159,6 +160,17 @@ def make_pcr_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
+def make_svm(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        SVR(),
+        {
+            'model__kernel': ['linear','rbf','poly'],
+            'model__C': np.logspace(-4, 2, 10)
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
@@ -172,6 +184,7 @@ REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
     'bagged-DTs': make_bagged_dts,
     'PCR-ridge': make_pcr_ridge,
     'RF': make_random_forest,
+    'SVM': make_svm,
 }
 
 
