@@ -7,13 +7,14 @@ from typing import Any
 
 import numpy as np
 import polars as pl
-from sklearn.base import BaseEstimator, clone
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.model_selection import GridSearchCV, ParameterGrid
 from sklearn.neighbors import KNeighborsRegressor, KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
+from sklearn.utils.validation import check_is_fitted
 
 from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar
@@ -27,6 +28,54 @@ class RegressionResult:
     hyperparams: dict
     mean_mse: float
     mean_r2: float
+
+
+class DTWithPathPruning(RegressorMixin, BaseEstimator):
+    """Choose a pruning alpha from the training data's pruning path."""
+
+    def __init__(
+        self,
+        *,
+        max_depth: int | None = None,
+        min_samples_leaf: int = 1,
+        # path_fraction selects a relative position in the sorted, distinct
+        # pruning alphas computed from the current fit's training data. 0.0
+        # selects the smallest alpha, 1.0 selects the largest, and intermediate
+        # values select an index rounded down.
+        path_fraction: float = 0.0,
+        seed: int | None = None,
+    ):
+        self.max_depth = max_depth
+        self.min_samples_leaf = min_samples_leaf
+        self.path_fraction = path_fraction
+        self.seed = seed
+
+    def fit(self, X, y):
+        if not 0.0 <= self.path_fraction <= 1.0:
+            raise ValueError("path_fraction must be between 0 and 1.")
+
+        tree = DecisionTreeRegressor(
+            max_depth=self.max_depth,
+            min_samples_leaf=self.min_samples_leaf,
+            random_state=self.seed,
+        )
+        # Find the critical values of alpha (the tipping points where we would
+        # be indifferent to pruning or not pruning one node) for this fold.
+        alphas = np.unique(tree.cost_complexity_pruning_path(X, y).ccp_alphas)
+
+        # Round to the nearest critical value approximately path_fraction
+        # between "no pruning" and "all pruning."
+        index = int(self.path_fraction * (len(alphas) - 1))
+        self.ccp_alpha_ = float(alphas[index])
+
+        # Okay, now that that's out of the way...actually fit the tree to this
+        # fold's data with this ccp_alpha value.
+        self.tree_ = tree.set_params(ccp_alpha=self.ccp_alpha_).fit(X, y)
+        return self
+
+    def predict(self, X):
+        check_is_fitted(self, "tree_")
+        return self.tree_.predict(X)
 
 
 def regress(
@@ -44,7 +93,6 @@ def regress(
     Return the stats from the best (by MSE) regressor in that set, along with
     the hyperparams used and the estimator itself.
     """
-
     grid = GridSearchCV(
         model,
         param_grid=hyperparams,
@@ -85,26 +133,16 @@ def benchmark_regression(
         )
     preprocessor = make_preprocessor(cat_cols, num_cols)
 
-    # Special code for DT's: determine critical values of ccp_alpha.
-    tree = DecisionTreeRegressor(min_samples_leaf=5)
-    ccp_alphas = np.unique(
-        tree.cost_complexity_pruning_path(
-            clone(preprocessor).fit_transform(X_train_val),
-            y_train_val).ccp_alphas
-    )
-    ccp_alpha_indices = np.linspace(
-        0,
-        len(ccp_alphas) - 1,
-        min(20, len(ccp_alphas)),
-        dtype=int,
-    )
-
     # *Here is the list of regression algorithms and parameter settings.
     regressors = {
         LinearRegression(): {},
-        tree: {
-            'model__max_depth': range(1, 10),
-            'model__ccp_alpha': ccp_alphas[ccp_alpha_indices],
+        DTWithPathPruning(
+            min_samples_leaf=5,
+            seed=seed,
+            max_depth=None,
+        ): {
+            #'model__max_depth': None,   # let path_fraction dictate depth
+            'model__path_fraction': np.linspace(0.0, 1.0, 20),
         },
         Lasso(
             max_iter=int(1e6),
