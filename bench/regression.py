@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 from sklearn.base import BaseEstimator, RegressorMixin, clone
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestRegressor, BaggingRegressor
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.model_selection import (
     GridSearchCV, ParameterGrid, cross_val_score,
@@ -34,6 +34,17 @@ def make_regressors(
     n_predictors = len(cat_cols) + len(num_cols)
     return {
         LinearRegression(): {},
+        BaggingRegressor(
+            bootstrap=True,
+            oob_score=False,  # We'll just use CV for consistency with others
+            estimator=DecisionTreeRegressor(
+                min_samples_leaf=5,
+            )
+        ):
+        {
+            'model__n_estimators': range(40, 120, 20),
+            'model__estimator__max_depth': range(1, 10),
+        },
         ForwardSubset(LinearRegression(), cat_cols, num_cols): {
             'model__subset_size': range(1, n_predictors+1, 5),
         },
