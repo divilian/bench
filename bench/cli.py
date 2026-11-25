@@ -22,6 +22,7 @@ TASK = "\033[1m"
 IMPORTANT = "\033[1m"
 RESET = "\033[0m"
 
+OUTFILE = "bench_out.csv"
 
 def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -243,6 +244,11 @@ def main():
             for result in results
         ]).sort("CV MSE")
         print(table)
+        if (
+            not Path(OUTFILE).is_file() or
+            input(f"{Path(OUTFILE)} exists. Overwrite? (y/n) ").lower().startswith('y')
+        ):
+            table.write_csv(OUTFILE)
 
     else:
         print("Sorry, classification not implemented yet.")
