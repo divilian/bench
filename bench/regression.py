@@ -131,6 +131,20 @@ def make_bagged_dts(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
+def make_random_forest(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        RandomForestRegressor(
+            n_estimators=100,
+            criterion='squared_error',
+        ),
+        {
+            'model__max_depth':[5,10,20,40,None],
+            'model__max_features':list(range(5,n_predictors//2)) + ['sqrt'],
+        },
+    )
+
+
 def make_pcr_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
     n_predictors = len(cat_cols) + len(num_cols)
     return (
@@ -157,6 +171,7 @@ REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
     'pruned-DT': make_dt_with_pruning,
     'bagged-DTs': make_bagged_dts,
     'PCR-ridge': make_pcr_ridge,
+    'RF': make_random_forest,
 }
 
 
