@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 import polars as pl
-from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.model_selection import (
@@ -34,8 +34,12 @@ def make_regressors(
     n_predictors = len(cat_cols) + len(num_cols)
     return {
         LinearRegression(): {},
-        ForwardSubsetOLS(cat_cols, num_cols): {
-            'model__subset_size': range(1, n_predictors),
+        ForwardSubset(LinearRegression(), cat_cols, num_cols): {
+            'model__subset_size': range(1, n_predictors+1, 5),
+        },
+        ForwardSubset(Ridge(max_iter=int(1e5)), cat_cols, num_cols): {
+            'model__subset_size': range(1, n_predictors+1, 5),
+            'model__estimator__alpha': np.logspace(-1, 5, 10),
         },
         DTWithPathPruning(
             min_samples_leaf=5,
@@ -52,11 +56,6 @@ def make_regressors(
             random_state=seed,
         ): {
             'model__alpha': np.logspace(-5, 0, 10),
-        },
-        Ridge(
-            max_iter=int(1e5)
-        ): {
-            'model__alpha': np.logspace(-1, 5, 10)
         },
     }
 
@@ -118,16 +117,22 @@ class DTWithPathPruning(RegressorMixin, BaseEstimator):
         return self.tree_.predict(X)
 
 
-class ForwardSubsetOLS(RegressorMixin, BaseEstimator):
+class ForwardSubset(RegressorMixin, BaseEstimator):
     """Select original predictors by forward CV, then refit OLS."""
 
     def __init__(
         self,
+        # The underlying model that we're wrapping with this ForwardSubset.
+        estimator: BaseEstimator,
         cat_cols: list[str],
         num_cols: list[str],
         *,
-        subset_size: int = 1,
+        # subset_size is the (exact) number of features that will be used by
+        # this object, which will use forward greedy selection to find the
+        # "best" subset of this size.
+        subset_size: int | None = None,
     ):
+        self.estimator = estimator
         self.cat_cols = cat_cols
         self.num_cols = num_cols
         self.subset_size = subset_size
@@ -144,7 +149,7 @@ class ForwardSubsetOLS(RegressorMixin, BaseEstimator):
         )
         return Pipeline([
             ('preprocessor', preprocessor),
-            ('model', LinearRegression()),
+            ('model', clone(self.estimator)),
         ])
 
     def fit(self, X: pl.DataFrame, y: np.ndarray):
@@ -153,6 +158,8 @@ class ForwardSubsetOLS(RegressorMixin, BaseEstimator):
             or not 1 <= self.subset_size <= X.width
         ):
             raise ValueError("subset_size must be between 1 and X.width.")
+        if self.subset_size is None:
+            raise ValueError("Attempt to fit a non-init'd ForwardSubset.")
 
         selected = []
         remaining = list(X.columns)
@@ -179,6 +186,10 @@ class ForwardSubsetOLS(RegressorMixin, BaseEstimator):
     def predict(self, X: pl.DataFrame) -> np.ndarray:
         check_is_fitted(self, 'pipeline_')
         return self.pipeline_.predict(X)
+
+    @property
+    def display_name(self) -> str:
+        return f"FwdSub({type(self.estimator).__name__})"
 
 
 def regress(
@@ -241,7 +252,7 @@ def benchmark_regression(
     result_objs = []
     for regressor, hyperparams in regressors.items():
         preprocessing = (
-            'passthrough' if isinstance(regressor, ForwardSubsetOLS)
+            'passthrough' if isinstance(regressor, ForwardSubset)
             else preprocessor
         )
         pipe = Pipeline([
@@ -253,18 +264,19 @@ def benchmark_regression(
             X_train_val,
             y_train_val,
             hyperparams,
-            label=type(regressor).__name__,
+            label=getattr(regressor, "display_name", type(regressor).__name__),
         )
         metrics = results[0]
         hypers = {
-            k.replace('model__', ''): (
+            k.removeprefix('model__').removeprefix('estimator__'): (
                 float(np.round(v, 4)) if isinstance(v, Number) else v
             )
             for k, v in results[1].items()
         }
         result_objs.append(
             RegressionResult(
-                model_name=type(regressor).__name__,            
+                model_name=getattr(regressor, "display_name",
+                    type(regressor).__name__),
                 hyperparams=hypers,
                 mean_mse=-metrics['mean_test_neg_mean_squared_error'],
                 mean_r2=metrics['mean_test_r2'],
