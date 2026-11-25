@@ -1,7 +1,7 @@
 # Bench v1.0 -- general-purpose harness for comparing supervised ML algorithms
 # regression.py -- regression models and hyperparam grids
 from dataclasses import dataclass
-from numbers import Number
+from numbers import Integral, Number
 from tqdm.auto import tqdm
 from typing import Any
 
@@ -10,7 +10,9 @@ import polars as pl
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
-from sklearn.model_selection import GridSearchCV, ParameterGrid
+from sklearn.model_selection import (
+    GridSearchCV, ParameterGrid, cross_val_score,
+)
 from sklearn.neighbors import KNeighborsRegressor, KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
@@ -78,6 +80,69 @@ class DTWithPathPruning(RegressorMixin, BaseEstimator):
         return self.tree_.predict(X)
 
 
+class ForwardSubsetOLS(RegressorMixin, BaseEstimator):
+    """Select original predictors by forward CV, then refit OLS."""
+
+    def __init__(
+        self,
+        cat_cols: list[str],
+        num_cols: list[str],
+        *,
+        subset_size: int = 1,
+    ):
+        self.cat_cols = cat_cols
+        self.num_cols = num_cols
+        self.subset_size = subset_size
+
+    def _make_pipeline(self, columns: list[str]) -> Pipeline:
+        preprocessor = make_preprocessor(
+            [col for col in columns if col in self.cat_cols],
+            [col for col in columns if col in self.num_cols],
+        )
+        # A candidate column can be entirely missing in an inner training fold.
+        preprocessor.set_params(
+            categorical__cat_imputer__keep_empty_features=True,
+            numeric__num_imputer__keep_empty_features=True,
+        )
+        return Pipeline([
+            ('preprocessor', preprocessor),
+            ('model', LinearRegression()),
+        ])
+
+    def fit(self, X: pl.DataFrame, y: np.ndarray):
+        if (
+            not isinstance(self.subset_size, Integral)
+            or not 1 <= self.subset_size <= X.width
+        ):
+            raise ValueError("subset_size must be between 1 and X.width.")
+
+        selected = []
+        remaining = list(X.columns)
+        for _ in range(self.subset_size):
+            scores = {}
+            for column in remaining:
+                candidate = self._make_pipeline([*selected, column])
+                scores[column] = cross_val_score(
+                    candidate,
+                    X,
+                    y,
+                    scoring='neg_mean_squared_error',
+                    cv=5,
+                    error_score='raise',
+                ).mean()
+            best_column = max(scores, key=scores.__getitem__)
+            selected.append(best_column)
+            remaining.remove(best_column)
+
+        self.pipeline_ = self._make_pipeline(selected).fit(X, y)
+        self.selected_columns_ = selected
+        return self
+
+    def predict(self, X: pl.DataFrame) -> np.ndarray:
+        check_is_fitted(self, 'pipeline_')
+        return self.pipeline_.predict(X)
+
+
 def regress(
     model: BaseEstimator,
     X: np.ndarray,
@@ -136,6 +201,9 @@ def benchmark_regression(
     # *Here is the list of regression algorithms and parameter settings.
     regressors = {
         LinearRegression(): {},
+        ForwardSubsetOLS(cat_cols, num_cols): {
+            'model__subset_size': range(1, X_train_val.width),
+        },
         DTWithPathPruning(
             min_samples_leaf=5,
             seed=seed,
@@ -162,8 +230,12 @@ def benchmark_regression(
 
     result_objs = []
     for regressor, hyperparams in regressors.items():
+        preprocessing = (
+            'passthrough' if isinstance(regressor, ForwardSubsetOLS)
+            else preprocessor
+        )
         pipe = Pipeline([
-            ('preprocessor', preprocessor),
+            ('preprocessor', preprocessing),
             ('model', regressor),
         ])
         results = regress(
