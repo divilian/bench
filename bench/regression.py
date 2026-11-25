@@ -203,6 +203,15 @@ def make_gradboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
+def make_knn(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (
+        KNeighborsRegressor(),
+        {
+            'model__n_neighbors': range(1, 101)
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
@@ -219,6 +228,7 @@ REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
     'PCR-ridge': make_pcr_ridge,
     'RF': make_random_forest,
     'SVM': make_svm,
+    'kNN': make_knn,
 }
 
 
