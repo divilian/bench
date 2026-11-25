@@ -8,6 +8,7 @@ from typing import Any, Protocol
 import numpy as np
 import polars as pl
 from sklearn.base import BaseEstimator, RegressorMixin, clone
+from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestRegressor, BaggingRegressor
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.model_selection import (
@@ -130,6 +131,20 @@ def make_bagged_dts(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
+def make_pcr_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        Pipeline([
+            ('pca', PCA()),
+            ('ridge', Ridge()),
+        ]),
+        {
+            'model__pca__n_components': range(1, n_predictors),
+            'model__ridge__alpha': np.logspace(-4, 4, 20)
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
@@ -141,6 +156,7 @@ REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
     'lasso': make_lasso,
     'pruned-DT': make_dt_with_pruning,
     'bagged-DTs': make_bagged_dts,
+    'PCR-ridge': make_pcr_ridge,
 }
 
 
