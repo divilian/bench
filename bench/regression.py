@@ -9,15 +9,20 @@ import numpy as np
 import polars as pl
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestRegressor, BaggingRegressor
+from sklearn.ensemble import (
+    RandomForestRegressor,
+    BaggingRegressor,
+    AdaBoostRegressor,
+    GradientBoostingRegressor,
+)
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
 from sklearn.model_selection import (
     GridSearchCV, ParameterGrid, cross_val_score,
 )
-from sklearn.neighbors import KNeighborsRegressor, KNeighborsClassifier
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.svm import SVR
-from sklearn.tree import DecisionTreeRegressor, DecisionTreeClassifier
+from sklearn.tree import DecisionTreeRegressor
 from sklearn.utils.validation import check_is_fitted
 
 from bench.data import make_preprocessor
@@ -102,7 +107,7 @@ def make_lasso(cat_cols, num_cols, *, seed) -> RegressorSpec:
 
 
 
-def make_dt_with_pruning(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_tree_with_pruning(cat_cols, num_cols, *, seed) -> RegressorSpec:
     return (
         DTWithPathPruning(
             min_samples_leaf=5,
@@ -116,7 +121,7 @@ def make_dt_with_pruning(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_bagged_dts(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_bagged_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
     return (
         BaggingRegressor(
             bootstrap=True,
@@ -171,6 +176,33 @@ def make_svm(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
+def make_adaboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (
+        AdaBoostRegressor(
+            estimator=DecisionTreeRegressor(
+                criterion="squared_error",
+            ),
+            n_estimators=50,
+        ),
+        {
+            'model__learning_rate': np.logspace(-2,2,10),
+            'model__estimator__max_depth': range(1,5),
+        },
+    )
+
+
+def make_gradboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (
+        GradientBoostingRegressor(
+            n_estimators=50,
+        ),
+        {
+            'model__learning_rate': np.logspace(-2,2,10),
+            'model__max_depth': range(1,5),
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
@@ -180,8 +212,10 @@ REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
     'subset-lin-reg': make_forward_subset_linear_reg,
     'subset-ridge': make_forward_subset_ridge,
     'lasso': make_lasso,
-    'pruned-DT': make_dt_with_pruning,
-    'bagged-DTs': make_bagged_dts,
+    'pruned-tree': make_tree_with_pruning,
+    'bagged-trees': make_bagged_trees,
+    'adaboosted-trees': make_adaboosted_trees,
+    'gradboosted-trees': make_gradboosted_trees,
     'PCR-ridge': make_pcr_ridge,
     'RF': make_random_forest,
     'SVM': make_svm,
