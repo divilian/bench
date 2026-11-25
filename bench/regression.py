@@ -22,6 +22,44 @@ from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar
 
 
+def make_regressors(
+    cat_cols: list[str],
+    num_cols: list[str],
+    *,
+    seed: float,
+) -> dict[BaseEstimator, dict[str, Any]]:
+    """
+    Generate the regression algorithms and their hyperparameter settings.
+    """
+    n_predictors = len(cat_cols) + len(num_cols)
+    return {
+        LinearRegression(): {},
+        ForwardSubsetOLS(cat_cols, num_cols): {
+            'model__subset_size': range(1, n_predictors),
+        },
+        DTWithPathPruning(
+            min_samples_leaf=5,
+            seed=seed,
+            max_depth=None,
+        ): {
+            #'model__max_depth': None,   # let path_fraction dictate depth
+            'model__path_fraction': np.linspace(0.0, 1.0, 20),
+        },
+        Lasso(
+            max_iter=int(1e6),
+            tol=1e-5,
+            selection='random',
+            random_state=seed,
+        ): {
+            'model__alpha': np.logspace(-5, 0, 10),
+        },
+        Ridge(
+            max_iter=int(1e5)
+        ): {
+            'model__alpha': np.logspace(-1, 5, 10)
+        },
+    }
+
 NUM_CV_FOLDS = 10
 
 @dataclass(frozen=True)
@@ -198,36 +236,8 @@ def benchmark_regression(
         )
     preprocessor = make_preprocessor(cat_cols, num_cols)
 
-    # *Here is the list of regression algorithms and parameter settings.
-    regressors = {
-        LinearRegression(): {},
-        ForwardSubsetOLS(cat_cols, num_cols): {
-            'model__subset_size': range(1, X_train_val.width),
-        },
-        DTWithPathPruning(
-            min_samples_leaf=5,
-            seed=seed,
-            max_depth=None,
-        ): {
-            #'model__max_depth': None,   # let path_fraction dictate depth
-            'model__path_fraction': np.linspace(0.0, 1.0, 20),
-        },
-        Lasso(
-            max_iter=int(1e6),
-            tol=1e-5,
-            selection='random',
-            random_state=seed,
-        ): {
-            'model__alpha': np.logspace(-5, 0, 10),
-        },
-        Ridge(
-            max_iter=int(1e5)
-        ): {
-            'model__alpha': np.logspace(-1, 5, 10)
-        },
 
-    }
-
+    regressors = make_regressors(cat_cols, num_cols, seed=seed)
     result_objs = []
     for regressor, hyperparams in regressors.items():
         preprocessing = (
