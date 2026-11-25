@@ -19,6 +19,7 @@ DIM = "\033[2m"
 IV = "\033[93m"
 DV = "\033[91m"
 TASK = "\033[1m"
+IMPORTANT = "\033[1m"
 RESET = "\033[0m"
 
 
@@ -179,8 +180,10 @@ def main():
     cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
 
     print(
-        f"\nPerforming {TASK}{task}{RESET} on {DV}{dv_name}{RESET}, using",
-        f"{len(cat_col_names)+len(num_col_names)} features:"
+        f"\nPerforming {TASK}{task}{RESET} on {DV}{dv_name}{RESET}",
+        f" {IMPORTANT}in QUICK mode{RESET}" if args.quick else "",
+        f", using {len(cat_col_names)+len(num_col_names)} features:",
+        sep="",
     )
     if cat_col_names:
         print(f"  {DIM}(cat){RESET} {IV}" +
