@@ -355,8 +355,7 @@ def benchmark_regression(
         }
         result_objs.append(
             RegressionResult(
-                model_name=getattr(regressor, "display_name",
-                    type(regressor).__name__),
+                model_name=algorithm_id,
                 hyperparams=hypers,
                 mean_mse=-metrics['mean_test_neg_mean_squared_error'],
                 mean_r2=metrics['mean_test_r2'],

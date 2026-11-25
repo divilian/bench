@@ -173,7 +173,10 @@ def main():
     )
     cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
 
-    print(f"\nPerforming {TASK}{task}{RESET} on {DV}{dv_name}{RESET}, using:")
+    print(
+        f"\nPerforming {TASK}{task}{RESET} on {DV}{dv_name}{RESET}, using",
+        f"{len(cat_col_names)+len(num_col_names)} features:"
+    )
     if cat_col_names:
         print(f"  {DIM}(cat){RESET} {IV}" +
             f"{RESET}, {IV}".join(cat_col_names) + f"{RESET}")
