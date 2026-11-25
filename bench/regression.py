@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from numbers import Integral, Number
 from tqdm.auto import tqdm
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import polars as pl
@@ -22,54 +22,6 @@ from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar
 
 
-def make_regressors(
-    cat_cols: list[str],
-    num_cols: list[str],
-    *,
-    seed: float,
-) -> dict[BaseEstimator, dict[str, Any]]:
-    """
-    Generate the regression algorithms and their hyperparameter settings.
-    """
-    n_predictors = len(cat_cols) + len(num_cols)
-    return {
-        LinearRegression(): {},
-        BaggingRegressor(
-            bootstrap=True,
-            oob_score=False,  # We'll just use CV for consistency with others
-            estimator=DecisionTreeRegressor(
-                min_samples_leaf=5,
-            )
-        ):
-        {
-            'model__n_estimators': range(40, 120, 20),
-            'model__estimator__max_depth': range(1, 10),
-        },
-        ForwardSubset(LinearRegression(), cat_cols, num_cols): {
-            'model__subset_size': range(1, n_predictors+1, 5),
-        },
-        ForwardSubset(Ridge(max_iter=int(1e5)), cat_cols, num_cols): {
-            'model__subset_size': range(1, n_predictors+1, 5),
-            'model__estimator__alpha': np.logspace(-1, 5, 10),
-        },
-        DTWithPathPruning(
-            min_samples_leaf=5,
-            seed=seed,
-            max_depth=None,
-        ): {
-            #'model__max_depth': None,   # let path_fraction dictate depth
-            'model__path_fraction': np.linspace(0.0, 1.0, 20),
-        },
-        Lasso(
-            max_iter=int(1e6),
-            tol=1e-5,
-            selection='random',
-            random_state=seed,
-        ): {
-            'model__alpha': np.logspace(-5, 0, 10),
-        },
-    }
-
 NUM_CV_FOLDS = 10
 
 @dataclass(frozen=True)
@@ -78,6 +30,118 @@ class RegressionResult:
     hyperparams: dict
     mean_mse: float
     mean_r2: float
+
+
+# A reg spec is a 2-tuple with a (possibly decorated) regressor model object, 
+# and a dict of hyperparameters.
+RegressorSpec = tuple[BaseEstimator, dict[str, Any]]
+
+# A reg factory is a function that returns a reg spec.
+class RegressorFactory(Protocol):
+    def __call__(
+        self, cat_cols: list[str], num_cols: list[str], *, seed: int
+    ) -> RegressorSpec: ...
+
+
+def make_regressors(
+    cat_cols: list[str],
+    num_cols: list[str],
+    *,
+    seed: float,
+    algorithm_ids: set[str] | None = None,
+) -> dict[str, tuple[BaseEstimator, dict[str, Any]]]:
+    """
+    Generate the regression algorithms and their hyperparameter settings.
+    """
+    return {
+        algorithm_id: factory(cat_cols, num_cols, seed=seed)
+        for algorithm_id, factory in REGRESSOR_FACTORIES.items()
+        if algorithm_ids is None or algorithm_id in algorithm_ids
+    }
+
+
+def make_linear_reg(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (LinearRegression(), {})
+
+
+def make_forward_subset_linear_reg(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        ForwardSubset(LinearRegression(), cat_cols, num_cols),
+        {
+            'model__subset_size': range(1, n_predictors+1, 5),
+        },
+    )
+
+
+def make_forward_subset_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        ForwardSubset(Ridge(max_iter=int(1e5)), cat_cols, num_cols),
+        {
+            'model__subset_size': range(1, n_predictors + 1),
+            'model__estimator__alpha': np.logspace(-1, 5, 10),
+        },
+    )
+
+
+def make_lasso(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (
+        Lasso(
+            max_iter=int(1e6),
+            tol=1e-5,
+            selection='random',
+            random_state=seed,
+        ),
+        {
+            'model__alpha': np.logspace(-5, 0, 10),
+        }
+    )
+
+
+
+def make_dt_with_pruning(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (
+        DTWithPathPruning(
+            min_samples_leaf=5,
+            seed=seed,
+            max_depth=None,
+        ),
+        {
+            #'model__max_depth': None,   # let path_fraction dictate depth
+            'model__path_fraction': np.linspace(0.0, 1.0, 20),
+        },
+    )
+
+
+def make_bagged_dts(cat_cols, num_cols, *, seed) -> RegressorSpec:
+    return (
+        BaggingRegressor(
+            bootstrap=True,
+            oob_score=False,  # We'll just use CV for consistency with others
+            estimator=DecisionTreeRegressor(
+                min_samples_leaf=5,
+            )
+        ),
+        {
+            'model__n_estimators': range(40, 120, 20),
+            'model__estimator__max_depth': range(1, 10),
+        }
+    )
+
+
+# *The master list of algorithms Bench will perform. (These can be
+# enabled/disabled via command-line args.) 
+REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
+    # Each of these functions returns a 2-tuple: first, the model; second, a
+    # dict of hyperparams.
+    'lin-reg': make_linear_reg,
+    'subset-lin-reg': make_forward_subset_linear_reg,
+    'subset-ridge': make_forward_subset_ridge,
+    'lasso': make_lasso,
+    'pruned-DT': make_dt_with_pruning,
+    'bagged-DTs': make_bagged_dts,
+}
 
 
 class DTWithPathPruning(RegressorMixin, BaseEstimator):
@@ -243,6 +307,7 @@ def benchmark_regression(
     num_cols: list[str],
     *,
     seed: int,
+    algorithm_ids: set[str] | None = None,
 ) -> list[RegressionResult]:
     """
     Given a labeled training data set with (possibly) both categorical and
@@ -258,10 +323,14 @@ def benchmark_regression(
         )
     preprocessor = make_preprocessor(cat_cols, num_cols)
 
-
-    regressors = make_regressors(cat_cols, num_cols, seed=seed)
+    regressors = make_regressors(
+        cat_cols,
+        num_cols,
+        seed=seed,
+        algorithm_ids=algorithm_ids,
+    )
     result_objs = []
-    for regressor, hyperparams in regressors.items():
+    for algorithm_id, (regressor, hyperparams) in regressors.items():
         preprocessing = (
             'passthrough' if isinstance(regressor, ForwardSubset)
             else preprocessor
@@ -275,7 +344,7 @@ def benchmark_regression(
             X_train_val,
             y_train_val,
             hyperparams,
-            label=getattr(regressor, "display_name", type(regressor).__name__),
+            label=algorithm_id
         )
         metrics = results[0]
         hypers = {

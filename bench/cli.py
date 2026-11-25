@@ -2,6 +2,7 @@
 # cli.py: argument parsing, interactive menus, orchestration
 import argparse
 import shutil
+import sys
 from pathlib import Path
 from typing import get_args
 
@@ -10,7 +11,7 @@ import numpy as np
 
 from bench.data import separate_Xy, extract_vault, split_cat_num_cols
 from bench.bench_types import Task, TaskChoice
-from bench.regression import benchmark_regression
+from bench.regression import benchmark_regression, REGRESSOR_FACTORIES
 
 
 # ANSI codes for highlighting text.
@@ -43,7 +44,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         help="Force classification or regression."
     )
     parser.add_argument(
-        "--omit",
+        "--omit-cols",
         nargs="*",
         default=None,
         metavar="COLUMN",
@@ -54,6 +55,20 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=123,
         help="RNG seed."
+    )
+    parser.add_argument(
+        "--only-algs",
+        nargs="*",
+        default=None,
+        metavar="ALG",
+        help="Algorithms to run."
+    )
+    parser.add_argument(
+        "--skip-algs",
+        nargs="*",
+        default=None,
+        metavar="ALG",
+        help="Algorithms to skip."
     )
     return parser.parse_args(args)
 
@@ -140,7 +155,7 @@ def main():
         raise ValueError(f"No such column {dv_name} in {args.filename}.")
 
     cols_to_omit = (
-        args.omit if args.omit is not None
+        args.omit_cols if args.omit_cols is not None
         else list(specify_omissions(set(df.columns) - {dv_name}))
     )
     if dv_name in cols_to_omit:
@@ -167,12 +182,38 @@ def main():
             f"{RESET}, {IV}".join(num_col_names) + f"{RESET}")
 
     if task == "regression":
+        if args.only_algs is None and args.skip_algs is None:
+            algorithm_ids = set(REGRESSOR_FACTORIES.keys())
+        elif args.only_algs is None and args.skip_algs is not None:
+            unk = [
+                a
+                for a in args.skip_algs
+                if a not in REGRESSOR_FACTORIES.keys()
+            ]
+            if unk:
+                sys.exit(f"Unknown algorithms: {', '.join(unk)}")
+            algorithm_ids = set(REGRESSOR_FACTORIES.keys()) - set(args.skip_algs)
+        elif args.only_algs is not None and args.skip_algs is None:
+            unk = [
+                a
+                for a in args.only_algs
+                if a not in REGRESSOR_FACTORIES.keys()
+            ]
+            if unk:
+                sys.exit(f"Unknown algorithms: {', '.join(unk)}")
+            algorithm_ids = set(args.only_algs)
+        else:
+            sys.exit(
+                f"Only one of {'only-algs', 'skip-algs'} can be specified."
+            )
+
         results = benchmark_regression(
             X_train_val,
             y_train_val,
             cat_col_names,
             num_col_names,
             seed=args.seed,
+            algorithm_ids=algorithm_ids,
         )
 
         table = pl.DataFrame([
