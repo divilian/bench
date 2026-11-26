@@ -36,7 +36,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "filename",
         type=str,
-        help="Path to data set (only CSV supported currently)."
+        help="Path to a CSV data set or a Bench JSON metadata file."
     )
     parser.add_argument(
         "--dv",
@@ -116,19 +116,26 @@ def describe_column(column: pl.Series) -> tuple[str, str]:
     return f"• {column.name}", summary or "no values"
 
 
-def choose_dv(df: pl.DataFrame) -> str:
+def choose_dv(df: pl.DataFrame, default: str | None = None) -> str:
     columns = sorted(df.columns)
     descriptions = [describe_column(df[col]) for col in columns]
     width = max((len(label) for label, _ in descriptions), default=0)
     print("\nChoose your dependent variable (or (q)uit):")
     for num, (label, summary) in enumerate(descriptions, start=1):
-        print(f"{num:3d}: {IV}{label:<{width}}{RESET}  {summary}")
+        color = DV if columns[num-1] == default else IV
+        saved = "  [saved]" if columns[num-1] == default else ""
+        print(f"{num:3d}: {color}{label:<{width}}{RESET}  {summary}{saved}")
+    default_num = columns.index(default) + 1 if default is not None else None
+    prompt = f"d.v. [{default_num}]> " if default_num is not None else "d.v.> "
     while True:
-        choice_str = input("d.v.> ")
-        if choice_str.strip().lower()[0] == 'q':
+        choice_str = input(prompt).strip()
+        if choice_str.lower().startswith('q'):
             sys.exit("No dependent variable selected.")
         try:
-            choice = int(choice_str)
+            choice = (
+                default_num if not choice_str and default_num is not None
+                else int(choice_str)
+            )
             if 0 < choice < len(columns)+1:
                 print(f"Using {DV}{columns[choice-1]}{RESET} as d.v.")
                 return columns[choice-1]
@@ -140,11 +147,18 @@ def choose_dv(df: pl.DataFrame) -> str:
             continue
 
 
-def specify_omissions(df: pl.DataFrame, dv_name: str) -> set[str]:
+def specify_omissions(
+    df: pl.DataFrame,
+    dv_name: str,
+    initial_omissions: set[str] | None = None,
+) -> set[str]:
     columns = sorted(set(df.columns) - {dv_name})
     descriptions = [describe_column(df[col]) for col in columns]
     width = max((len(label) for label, _ in descriptions), default=0)
-    nums_to_omit = set()
+    nums_to_omit = {
+        num for num, col in enumerate(columns, start=1)
+        if initial_omissions is not None and col in initial_omissions
+    }
     while True:
         print("\nSpecify columns to *omit* (0 or (d)one when done):")
         for num, (label, summary) in enumerate(descriptions, start=1):
@@ -183,6 +197,39 @@ def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
         return task_arg
 
 
+def read_run_metadata(path: Path) -> tuple[Path, str, set[str]]:
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid Bench JSON file {path}: {exc}") from exc
+
+    if not isinstance(metadata, dict):
+        raise ValueError(f"Expected a JSON object in {path}.")
+    input_file = metadata.get("input_file")
+    dv_name = metadata.get("dependent_variable")
+    omissions = metadata.get("omitted_columns")
+    if not isinstance(input_file, str) or not input_file:
+        raise ValueError(f"Expected a CSV path in 'input_file' in {path}.")
+    if not isinstance(dv_name, str):
+        raise ValueError(
+            f"Expected a column name in 'dependent_variable' in {path}."
+        )
+    if not isinstance(omissions, list) or not all(
+        isinstance(col, str) for col in omissions
+    ):
+        raise ValueError(
+            f"Expected column names in 'omitted_columns' in {path}."
+        )
+
+    csv_path = Path(input_file)
+    if not csv_path.is_absolute():
+        # Older runs saved the CSV path as typed on the command line.
+        beside_json = path.parent / csv_path
+        if beside_json.is_file() or not csv_path.is_file():
+            csv_path = beside_json
+    return csv_path, dv_name, set(omissions)
+
+
 def main():
 
     # Show tables as wide as possible, and other display tweaks.
@@ -192,24 +239,33 @@ def main():
     pl.Config.set_tbl_rows(-1)
 
     args = parse_args()
-    if not Path(args.filename).is_file():
+    csv_path = Path(args.filename)
+    if not csv_path.is_file():
         raise FileNotFoundError(f"No such file {args.filename}.")
-    if Path(args.filename).suffix.lower() != '.csv':
-        raise ValueError(f"Only .csv files are (currently) supported.")
+    saved_dv = None
+    saved_omissions = None
+    if csv_path.suffix.lower() == ".json":
+        csv_path, saved_dv, saved_omissions = read_run_metadata(csv_path)
+    if csv_path.suffix.lower() != ".csv":
+        raise ValueError("Expected a CSV data file or Bench JSON metadata.")
+    if not csv_path.is_file():
+        raise FileNotFoundError(f"No such data file {csv_path}.")
 
-    df = pl.read_csv(args.filename)
+    df = pl.read_csv(csv_path)
 
     if args.dv is None:
-        dv_name = choose_dv(df)
+        if saved_dv is not None and saved_dv not in df.columns:
+            raise ValueError(f"No such saved column {saved_dv!r} in {csv_path}.")
+        dv_name = choose_dv(df, saved_dv)
     else:
         dv_name = args.dv
 
     if dv_name not in df.columns:
-        raise ValueError(f"No such column {dv_name} in {args.filename}.")
+        raise ValueError(f"No such column {dv_name} in {csv_path}.")
 
     cols_to_omit = (
         args.omit_cols if args.omit_cols is not None
-        else list(specify_omissions(df, dv_name))
+        else list(specify_omissions(df, dv_name, saved_omissions))
     )
     if dv_name in cols_to_omit:
         raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
@@ -302,7 +358,7 @@ def main():
             ).lower().startswith("y")
         ):
             metadata = {
-                "input_file": args.filename,
+                "input_file": str(csv_path.resolve()),
                 "task": task,
                 "dependent_variable": dv_name,
                 "feature_columns": X.columns,
