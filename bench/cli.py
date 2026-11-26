@@ -186,7 +186,7 @@ def specify_omissions(
         if initial_omissions is not None and col in initial_omissions
     }
     while True:
-        print("\nSpecify columns to *omit* (0, (q)uit, or (d)one):")
+        print("\nSpecify columns to *omit* (0 or (d)one, or (q)uit):")
         for num, ((label, summary), score, score_label) in enumerate(
             zip(descriptions, scores, score_labels), start=1
         ):
@@ -205,8 +205,10 @@ def specify_omissions(
                 )
         choice_str = input("omit> ").strip().lower()
         try:
+            if choice_str.strip().startswith("q"):
+                sys.exit()
             choice = (
-                0 if not choice_str or choice_str.startswith(("d", "q"))
+                0 if not choice_str or choice_str.startswith("d")
                 else int(choice_str)
             )
             if choice == 0:
@@ -223,7 +225,7 @@ def specify_omissions(
                 print(f"(Please enter value between 0 and {len(columns)}.)")
                 continue
         except (ValueError, TypeError):
-            print("(Please enter a whole number.)")
+            print("(Please enter a whole number, d(one) or q(uit).)")
             continue
 
 
@@ -237,7 +239,7 @@ def choose_algorithms(
         enabled.intersection_update(saved_algorithms)
 
     while True:
-        print("\nChoose algorithms to omit (0, (q)uit, or (d)one):")
+        print("\nChoose algorithms to omit (0 or (d)one, or (q)uit):")
         for num, algorithm in enumerate(algorithms, start=1):
             description, _ = REGRESSOR_FACTORIES[algorithm]
             label = f"{algorithm:<{width}}  {description}"
@@ -248,9 +250,14 @@ def choose_algorithms(
 
         choice_str = input("algs> ").strip().lower()
         try:
-            choice = 0 if choice_str in {"", "q", "d"} else int(choice_str)
+            if choice_str.strip().startswith("q"):
+                sys.exit()
+            choice = (
+                0 if not choice_str or choice_str.startswith("d")
+                else int(choice_str)
+            )
         except ValueError:
-            print("(Please enter a whole number, q, d, or press Enter.)")
+            print("(Please enter a whole number, d(one) or q(uit).)")
             continue
 
         if choice == 0:
