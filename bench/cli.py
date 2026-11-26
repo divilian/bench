@@ -20,7 +20,7 @@ from bench.regression import (
 
 
 # ANSI codes for highlighting text.
-DIM = "\033[2m"
+DIM = "\033[38;2;90;90;90m"
 IV = "\033[93m"
 DV = "\033[91m"
 TASK = "\033[1m"
@@ -85,13 +85,48 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(args)
 
 
-def choose_dv(columns: list[str]) -> str:
-    columns = sorted(columns)
-    print("\nChoose your dependent variable:")
-    for num, col in enumerate(columns, start=1):
-        print(f"{num:3d}: {IV}{col}{RESET}")
+def describe_column(column: pl.Series) -> tuple[str, str]:
+    values = column.drop_nulls()
+    if column.dtype.is_numeric():
+        if column.dtype.is_float():
+            values = values.drop_nans()
+        mean = values.mean()
+        stdev = values.std()
+        min_val = values.min()
+        max_val = values.max()
+        mean_text = "n/a" if mean is None else f"{mean:>6.1f}"
+        stdev_text = "n/a" if stdev is None else f"{stdev:>6.1f}"
+        min_text = "n/a" if min_val is None else f"{min_val:>7.1f}"
+        max_text = "n/a" if max_val is None else f"{max_val:>7.1f}"
+        return (
+            f"# {column.name}",
+            f"mean={mean_text}, stdev={stdev_text}, " +
+                f"min={min_text}, max={max_text}"
+        )
+
+    counts = (
+        values.rename("value")
+        .value_counts(name="count")
+        .sort(["count", "value"], descending=[True, False])
+        .head(3)
+    )
+    summary = ", ".join(
+        f"{value!r} ({count})" for value, count in counts.rows()
+    )
+    return f"· {column.name}", summary or "no values"
+
+
+def choose_dv(df: pl.DataFrame) -> str:
+    columns = sorted(df.columns)
+    descriptions = [describe_column(df[col]) for col in columns]
+    width = max((len(label) for label, _ in descriptions), default=0)
+    print("\nChoose your dependent variable (or (q)uit):")
+    for num, (label, summary) in enumerate(descriptions, start=1):
+        print(f"{num:3d}: {IV}{label:<{width}}{RESET}  {summary}")
     while True:
         choice_str = input("d.v.> ")
+        if choice_str.strip().lower()[0] == 'q':
+            sys.exit("No dependent variable selected.")
         try:
             choice = int(choice_str)
             if 0 < choice < len(columns)+1:
@@ -105,16 +140,21 @@ def choose_dv(columns: list[str]) -> str:
             continue
 
 
-def specify_omissions(columns: set[str]) -> set[str]:
-    columns = sorted(columns)
+def specify_omissions(df: pl.DataFrame, dv_name: str) -> set[str]:
+    columns = sorted(set(df.columns) - {dv_name})
+    descriptions = [describe_column(df[col]) for col in columns]
+    width = max((len(label) for label, _ in descriptions), default=0)
     nums_to_omit = set()
     while True:
         print("\nSpecify columns to *omit* (0 or (d)one when done):")
-        for num, col in enumerate(columns, start=1):
+        for num, (label, summary) in enumerate(descriptions, start=1):
             if num in nums_to_omit:
-                print(f"{num:3d}: {DIM}{col} OMITTED{RESET}")
+                print(
+                    f"{num:3d}: {DIM}{label:<{width}}  {summary}"
+                    f"  OMITTED{RESET}"
+                )
             else:
-                print(f"{num:3d}: {IV}{col}{RESET}")
+                print(f"{num:3d}: {IV}{label:<{width}}{RESET}  {summary}")
         choice_str = input("omit> ")
         try:
             choice = (
@@ -160,7 +200,7 @@ def main():
     df = pl.read_csv(args.filename)
 
     if args.dv is None:
-        dv_name = choose_dv(df.columns)
+        dv_name = choose_dv(df)
     else:
         dv_name = args.dv
 
@@ -169,7 +209,7 @@ def main():
 
     cols_to_omit = (
         args.omit_cols if args.omit_cols is not None
-        else list(specify_omissions(set(df.columns) - {dv_name}))
+        else list(specify_omissions(df, dv_name))
     )
     if dv_name in cols_to_omit:
         raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
