@@ -1,6 +1,7 @@
 # Bench v1.0 -- general-purpose harness for comparing supervised ML algorithms
 # cli.py: argument parsing, interactive menus, orchestration
 import argparse
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -11,7 +12,11 @@ import numpy as np
 
 from bench.data import separate_Xy, extract_vault, split_cat_num_cols
 from bench.bench_types import Task, TaskChoice
-from bench.regression import benchmark_regression, REGRESSOR_FACTORIES
+from bench.regression import (
+    benchmark_regression,
+    NUM_CV_FOLDS,
+    REGRESSOR_FACTORIES,
+)
 
 
 # ANSI codes for highlighting text.
@@ -245,11 +250,33 @@ def main():
             for result in results
         ]).sort("CV MSE")
         print(table)
+        metadata_path = Path(OUTFILE).with_suffix(".json")
+        existing_outputs = [
+            str(path) for path in (Path(OUTFILE), metadata_path)
+            if path.exists()
+        ]
         if (
-            not Path(OUTFILE).is_file() or
-            input(f"{Path(OUTFILE)} exists. Overwrite? (y/n) ").lower().startswith('y')
+            not existing_outputs
+            or input(
+                f"Overwrite {', '.join(existing_outputs)}? (y/n) "
+            ).lower().startswith("y")
         ):
+            metadata = {
+                "input_file": args.filename,
+                "task": task,
+                "dependent_variable": dv_name,
+                "feature_columns": X.columns,
+                "omitted_columns": sorted(set(cols_to_omit)),
+                "algorithm_ids": sorted(algorithm_ids),
+                "seed": args.seed,
+                "quick": args.quick,
+                "cv_folds": NUM_CV_FOLDS,
+            }
             table.write_csv(OUTFILE)
+            metadata_path.write_text(
+                json.dumps(metadata, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
 
     else:
         print("Sorry, classification not implemented yet.")
