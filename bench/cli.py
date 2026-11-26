@@ -152,6 +152,13 @@ def choose_dv(df: pl.DataFrame, default: str | None = None) -> str:
             continue
 
 
+def r2_color(score: float) -> str:
+    intensity = round(90 + (255 - 90) * min(abs(score), 1.0))
+    if score < 0:
+        return f"\033[38;2;{intensity};0;0m"
+    return f"\033[38;2;0;{intensity};0m"
+
+
 def specify_omissions(
     df: pl.DataFrame,
     dv_name: str,
@@ -171,23 +178,29 @@ def specify_omissions(
         f"R²={score:.4f}" if score is not None else "R²=n/a"
         for score in scores
     ]
+    score_width = max(9, max(map(len, score_labels), default=0))
     nums_to_omit = {
         num for num, col in enumerate(columns, start=1)
         if initial_omissions is not None and col in initial_omissions
     }
     while True:
         print("\nSpecify columns to *omit* (0 or (d)one when done):")
-        for num, ((label, summary), score_label) in enumerate(
-            zip(descriptions, score_labels), start=1
+        for num, ((label, summary), score, score_label) in enumerate(
+            zip(descriptions, scores, score_labels), start=1
         ):
-            details = f"{score_label:<9}  {summary}"
+            score_field = f"{score_label:<{score_width}}"
             if num in nums_to_omit:
                 print(
-                    f"{num:3d}: {DIM}{label:<{width}}  {details}"
+                    f"{num:3d}: {DIM}{label:<{width}}  {score_field}  {summary}"
                     f"  OMITTED{RESET}"
                 )
             else:
-                print(f"{num:3d}: {IV}{label:<{width}}{RESET}  {details}")
+                if score is not None:
+                    score_field = f"{r2_color(score)}{score_field}{RESET}"
+                print(
+                    f"{num:3d}: {IV}{label:<{width}}{RESET}"
+                    f"  {score_field}  {summary}"
+                )
         choice_str = input("omit> ")
         try:
             choice = (
