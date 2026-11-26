@@ -185,7 +185,7 @@ def specify_omissions(
         if initial_omissions is not None and col in initial_omissions
     }
     while True:
-        print("\nSpecify columns to *omit* (0 or (d)one when done):")
+        print("\nSpecify columns to *omit* (0, (q)uit, or (d)one):")
         for num, ((label, summary), score, score_label) in enumerate(
             zip(descriptions, scores, score_labels), start=1
         ):
@@ -202,10 +202,10 @@ def specify_omissions(
                     f"{num:3d}: {IV}{label:<{width}}{RESET}"
                     f"  {score_field}  {summary}"
                 )
-        choice_str = input("omit> ")
+        choice_str = input("omit> ").strip().lower()
         try:
             choice = (
-                0 if choice_str.strip().lower().startswith('d')
+                0 if not choice_str or choice_str.startswith(("d", "q"))
                 else int(choice_str)
             )
             if choice == 0:
@@ -226,24 +226,27 @@ def specify_omissions(
 def choose_algorithms(
     saved_algorithms: set[str] | None = None,
 ) -> set[str]:
-    algorithms = sorted(REGRESSOR_FACTORIES)
+    algorithms = list(REGRESSOR_FACTORIES)
+    width = max(map(len, algorithms), default=0)
     enabled = set(algorithms)
     if saved_algorithms is not None:
         enabled.intersection_update(saved_algorithms)
 
     while True:
-        print("\nChoose algorithms to run (0, q, or d when done):")
+        print("\nChoose algorithms to run (0, (q)uit, or (d)one):")
         for num, algorithm in enumerate(algorithms, start=1):
+            description, _ = REGRESSOR_FACTORIES[algorithm]
+            label = f"{algorithm:<{width}}  {description}"
             if algorithm in enabled:
-                print(f"{num:3d}: {ALG}{algorithm}{RESET}")
+                print(f"{num:3d}: {ALG}{label}{RESET}")
             else:
-                print(f"{num:3d}: {DIM}{algorithm}  OMITTED{RESET}")
+                print(f"{num:3d}: {DIM}{label}  OMITTED{RESET}")
 
         choice_str = input("algs> ").strip().lower()
         try:
-            choice = 0 if choice_str in {"q", "d"} else int(choice_str)
+            choice = 0 if choice_str in {"", "q", "d"} else int(choice_str)
         except ValueError:
-            print("(Please enter a whole number, q, or d.)")
+            print("(Please enter a whole number, q, d, or press Enter.)")
             continue
 
         if choice == 0:

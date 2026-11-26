@@ -46,7 +46,12 @@ RegressorSpec = tuple[BaseEstimator, dict[str, Any]]
 # A reg factory is a function that returns a reg spec.
 class RegressorFactory(Protocol):
     def __call__(
-        self, cat_cols: list[str], num_cols: list[str], *, seed: int
+        self,
+        cat_cols: list[str],
+        num_cols: list[str],
+        *,
+        seed: int,
+        min_train_rows: int,
     ) -> RegressorSpec: ...
 
 
@@ -54,7 +59,7 @@ def make_regressors(
     cat_cols: list[str],
     num_cols: list[str],
     *,
-    seed: float,
+    seed: int,
     min_train_rows: int,
     algorithm_ids: set[str] | None = None,
 ) -> dict[str, tuple[BaseEstimator, dict[str, Any]]]:
@@ -68,7 +73,7 @@ def make_regressors(
             seed=seed,
             min_train_rows=min_train_rows,
         )
-        for algorithm_id, factory in REGRESSOR_FACTORIES.items()
+        for algorithm_id, (_, factory) in REGRESSOR_FACTORIES.items()
         if algorithm_ids is None or algorithm_id in algorithm_ids
     }
 
@@ -265,21 +270,35 @@ def make_knn(
 
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
-REGRESSOR_FACTORIES: dict[str, RegressorFactory] = {
-    # Each of these functions returns a 2-tuple: first, the model; second, a
-    # dict of hyperparams.
-    'lin-reg': make_linear_reg,
-    'subset-lin-reg': make_forward_subset_linear_reg,
-    'subset-ridge': make_forward_subset_ridge,
-    'lasso': make_lasso,
-    'pruned-tree': make_tree_with_pruning,
-    'bagged-trees': make_bagged_trees,
-    'adaboosted-trees': make_adaboosted_trees,
-    'gradboosted-trees': make_gradboosted_trees,
-    'PCR-ridge': make_pcr_ridge,
-    'RF': make_random_forest,
-    'SVM': make_svm,
-    'kNN': make_knn,
+REGRESSOR_FACTORIES: dict[str, tuple[str, RegressorFactory]] = {
+    # Each entry pairs a menu description with its model factory.
+    'lin-reg': ('Linear Regression (OLS)', make_linear_reg),
+    'subset-lin-reg': (
+        'Linear Regression with forward subset selection',
+        make_forward_subset_linear_reg,
+    ),
+    'subset-ridge': (
+        'Ridge Regression with forward subset selection',
+        make_forward_subset_ridge,
+    ),
+    'lasso': ('Lasso regression', make_lasso),
+    'pruned-tree': (
+        'Single decision tree with cost-complexity pruning',
+        make_tree_with_pruning,
+    ),
+    'bagged-trees': ('Bagged decision trees', make_bagged_trees),
+    'adaboosted-trees': ('AdaBoosted decision trees', make_adaboosted_trees),
+    'gradboosted-trees': (
+        'Gradient-boosted decision trees',
+        make_gradboosted_trees,
+    ),
+    'PCR-ridge': (
+        'Principal components regression (with ridge reg)',
+        make_pcr_ridge,
+    ),
+    'RF': ('Random Forest', make_random_forest),
+    'SVM': ('Support Vector Regression', make_svm),
+    'kNN': ('k-nearest-neighbors', make_knn),
 }
 
 
