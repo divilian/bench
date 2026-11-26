@@ -24,6 +24,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.svm import SVR
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.utils.validation import check_is_fitted
+from xgboost import XGBRegressor
 
 from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar, regression_progress_bars
@@ -252,6 +253,22 @@ def make_gradboosted_trees(
     )
 
 
+def make_xgboost(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
+    return (
+        XGBRegressor(
+            objective="reg:squarederror",
+            tree_method="hist",
+            random_state=seed,
+            n_jobs=1,
+        ),
+        {
+            'model__n_estimators': [200, 500],
+            'model__max_depth': [3, 6],
+            'model__learning_rate': [0.1, 0.05],
+        },
+    )
+
+
 def make_knn(
     cat_cols,
     num_cols,
@@ -292,6 +309,7 @@ REGRESSOR_FACTORIES: dict[str, tuple[str, RegressorFactory]] = {
         'Gradient-boosted decision trees',
         make_gradboosted_trees,
     ),
+    'xgboost': ('XGBoost regression', make_xgboost),
     'PCR-ridge': (
         'Principal components regression (with ridge reg)',
         make_pcr_ridge,
