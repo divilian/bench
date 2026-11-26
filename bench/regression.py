@@ -55,23 +55,36 @@ def make_regressors(
     num_cols: list[str],
     *,
     seed: float,
+    min_train_rows: int,
     algorithm_ids: set[str] | None = None,
 ) -> dict[str, tuple[BaseEstimator, dict[str, Any]]]:
     """
     Generate the regression algorithms and their hyperparameter settings.
     """
     return {
-        algorithm_id: factory(cat_cols, num_cols, seed=seed)
+        algorithm_id: factory(
+            cat_cols,
+            num_cols,
+            seed=seed,
+            min_train_rows=min_train_rows,
+        )
         for algorithm_id, factory in REGRESSOR_FACTORIES.items()
         if algorithm_ids is None or algorithm_id in algorithm_ids
     }
 
 
-def make_linear_reg(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_linear_reg(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
     return (LinearRegression(), {})
 
 
-def make_forward_subset_linear_reg(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_forward_subset_linear_reg(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> RegressorSpec:
+
     n_predictors = len(cat_cols) + len(num_cols)
     return (
         ForwardSubset(LinearRegression(), cat_cols, num_cols),
@@ -81,18 +94,28 @@ def make_forward_subset_linear_reg(cat_cols, num_cols, *, seed) -> RegressorSpec
     )
 
 
-def make_forward_subset_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_forward_subset_ridge(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    min_train_rows: int,
+    **kwargs,
+) -> RegressorSpec:
+
     n_predictors = len(cat_cols) + len(num_cols)
     return (
         ForwardSubset(Ridge(max_iter=int(1e5)), cat_cols, num_cols),
         {
             'model__subset_size': range(1, n_predictors + 1),
-            'model__estimator__alpha': np.logspace(-1, 5, 10),
+            'model__estimator__alpha': (
+                min_train_rows * np.logspace(-6, 2, 5)
+            )
         },
     )
 
 
-def make_lasso(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_lasso(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
     return (
         Lasso(
             max_iter=int(1e6),
@@ -107,7 +130,14 @@ def make_lasso(cat_cols, num_cols, *, seed) -> RegressorSpec:
 
 
 
-def make_tree_with_pruning(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_tree_with_pruning(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> RegressorSpec:
+
     return (
         DTWithPathPruning(
             min_samples_leaf=5,
@@ -121,7 +151,7 @@ def make_tree_with_pruning(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_bagged_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_bagged_trees(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
     return (
         BaggingRegressor(
             bootstrap=True,
@@ -137,7 +167,7 @@ def make_bagged_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_random_forest(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_random_forest(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
     n_predictors = len(cat_cols) + len(num_cols)
     return (
         RandomForestRegressor(
@@ -151,7 +181,7 @@ def make_random_forest(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_pcr_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_pcr_ridge(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
     n_predictors = len(cat_cols) + len(num_cols)
     return (
         Pipeline([
@@ -165,7 +195,7 @@ def make_pcr_ridge(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_svm(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_svm(cat_cols, num_cols, *, seed, **kwargs) -> RegressorSpec:
     n_predictors = len(cat_cols) + len(num_cols)
     return (
         SVR(),
@@ -176,7 +206,14 @@ def make_svm(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_adaboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_adaboosted_trees(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> RegressorSpec:
+
     return (
         AdaBoostRegressor(
             estimator=DecisionTreeRegressor(
@@ -191,7 +228,14 @@ def make_adaboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_gradboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_gradboosted_trees(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> RegressorSpec:
+
     return (
         GradientBoostingRegressor(
             n_estimators=50,
@@ -203,11 +247,18 @@ def make_gradboosted_trees(cat_cols, num_cols, *, seed) -> RegressorSpec:
     )
 
 
-def make_knn(cat_cols, num_cols, *, seed) -> RegressorSpec:
+def make_knn(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    min_train_rows: int,
+    **kwargs,
+) -> RegressorSpec:
     return (
         KNeighborsRegressor(),
         {
-            'model__n_neighbors': range(1, 101)
+            'model__n_neighbors': range(1, min(100, min_train_rows) + 1),
         },
     )
 
@@ -414,10 +465,14 @@ def benchmark_regression(
         )
     preprocessor = make_preprocessor(cat_cols, num_cols)
 
+    n_rows = X_train_val.height
+    largest_val_fold = (n_rows + NUM_CV_FOLDS - 1) // NUM_CV_FOLDS
+    min_train_rows = n_rows - largest_val_fold
     regressors = make_regressors(
         cat_cols,
         num_cols,
         seed=seed,
+        min_train_rows=min_train_rows,
         algorithm_ids=algorithm_ids,
     )
     if quick:
