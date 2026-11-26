@@ -104,16 +104,16 @@ def describe_column(column: pl.Series) -> tuple[str, str]:
                 f"min={min_text}, max={max_text}"
         )
 
-    counts = (
+    proportions = (
         values.rename("value")
-        .value_counts(name="count")
-        .sort(["count", "value"], descending=[True, False])
+        .value_counts(name="prop", normalize=True)
+        .sort(["prop", "value"], descending=[True, False])
         .head(3)
     )
     summary = ", ".join(
-        f"{value!r} ({count})" for value, count in counts.rows()
+        f"{value!r} ({prop:.1%})" for value, prop in proportions.rows()
     )
-    return f"· {column.name}", summary or "no values"
+    return f"• {column.name}", summary or "no values"
 
 
 def choose_dv(df: pl.DataFrame) -> str:
