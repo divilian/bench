@@ -233,7 +233,7 @@ def choose_algorithms(
         enabled.intersection_update(saved_algorithms)
 
     while True:
-        print("\nChoose algorithms to run (0, (q)uit, or (d)one):")
+        print("\nChoose algorithms to omit (0, (q)uit, or (d)one):")
         for num, algorithm in enumerate(algorithms, start=1):
             description, _ = REGRESSOR_FACTORIES[algorithm]
             label = f"{algorithm:<{width}}  {description}"
