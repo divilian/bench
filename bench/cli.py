@@ -144,6 +144,7 @@ def main():
     pl.Config.set_tbl_width_chars(shutil.get_terminal_size().columns)
     pl.Config.set_fmt_str_lengths(100)
     pl.Config.set_float_precision(4)
+    pl.Config.set_tbl_rows(-1)
 
     args = parse_args()
     if not Path(args.filename).is_file():
