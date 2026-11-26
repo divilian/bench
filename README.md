@@ -1,4 +1,4 @@
-![](./logo.png){width=1.4in}
+![](./logo.png)
 
 `bench` is a command-line tool for comparing the performance of sklearn models
 on tabular CSV data. You give it a `.csv` file as input, choose a numeric
