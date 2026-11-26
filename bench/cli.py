@@ -10,7 +10,12 @@ from typing import get_args
 import polars as pl
 import numpy as np
 
-from bench.data import separate_Xy, extract_vault, split_cat_num_cols
+from bench.data import (
+    separate_Xy,
+    extract_vault,
+    split_cat_num_cols,
+    univariate_r2,
+)
 from bench.bench_types import Task, TaskChoice
 from bench.regression import (
     benchmark_regression,
@@ -150,25 +155,39 @@ def choose_dv(df: pl.DataFrame, default: str | None = None) -> str:
 def specify_omissions(
     df: pl.DataFrame,
     dv_name: str,
+    training_features: pl.DataFrame,
+    training_target: pl.Series | None,
     initial_omissions: set[str] | None = None,
 ) -> set[str]:
     columns = sorted(set(df.columns) - {dv_name})
     descriptions = [describe_column(df[col]) for col in columns]
     width = max((len(label) for label, _ in descriptions), default=0)
+    scores = [
+        univariate_r2(training_features[col], training_target)
+        if training_target is not None else None
+        for col in columns
+    ]
+    score_labels = [
+        f"R²={score:.4f}" if score is not None else "R²=n/a"
+        for score in scores
+    ]
     nums_to_omit = {
         num for num, col in enumerate(columns, start=1)
         if initial_omissions is not None and col in initial_omissions
     }
     while True:
         print("\nSpecify columns to *omit* (0 or (d)one when done):")
-        for num, (label, summary) in enumerate(descriptions, start=1):
+        for num, ((label, summary), score_label) in enumerate(
+            zip(descriptions, score_labels), start=1
+        ):
+            details = f"{score_label:<9}  {summary}"
             if num in nums_to_omit:
                 print(
-                    f"{num:3d}: {DIM}{label:<{width}}  {summary}"
+                    f"{num:3d}: {DIM}{label:<{width}}  {details}"
                     f"  OMITTED{RESET}"
                 )
             else:
-                print(f"{num:3d}: {IV}{label:<{width}}{RESET}  {summary}")
+                print(f"{num:3d}: {IV}{label:<{width}}{RESET}  {details}")
         choice_str = input("omit> ")
         try:
             choice = (
@@ -263,23 +282,26 @@ def main():
     if dv_name not in df.columns:
         raise ValueError(f"No such column {dv_name} in {csv_path}.")
 
-    cols_to_omit = (
-        args.omit_cols if args.omit_cols is not None
-        else list(specify_omissions(df, dv_name, saved_omissions))
-    )
-    if dv_name in cols_to_omit:
-        raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
-    df = df.drop(cols_to_omit)
-
     task = determine_task(args.task, df[dv_name])
 
     X, y = separate_Xy(df, dv_name)
-    X_train_val, X_vault, y_train_val, y_vault = extract_vault(
+    X_train_val, _X_vault, y_train_val, _y_vault = extract_vault(
         X,
         y,
         task,
         random_state=args.seed,
     )
+    cols_to_omit = args.omit_cols
+    if cols_to_omit is None:
+        training_target = pl.Series(y_train_val) if task == "regression" else None
+        cols_to_omit = list(specify_omissions(
+            df, dv_name, X_train_val, training_target, saved_omissions
+        ))
+    if dv_name in cols_to_omit:
+        raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
+    X = X.drop(cols_to_omit)
+    X_train_val = X_train_val.drop(cols_to_omit)
+
     cat_col_names, num_col_names = split_cat_num_cols(X_train_val)
 
     print(

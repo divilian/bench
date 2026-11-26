@@ -2,6 +2,7 @@
 # data.py: loading CSVs, validating columns, preparing i.v.'s and d.v.'s
 import numpy as np
 import polars as pl
+from sklearn.metrics import r2_score
 from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
@@ -22,6 +23,33 @@ def separate_Xy(
     X = df.drop(dv_col_name)
     y = df[dv_col_name].to_numpy()
     return X, y
+
+
+def univariate_r2(feature: pl.Series, target: pl.Series) -> float | None:
+    """Return in-sample R² on rows with valid values for both columns."""
+    if not target.dtype.is_numeric():
+        return None
+
+    pairs = pl.DataFrame({
+        "feature": feature,
+        "target": target.cast(pl.Float64),
+    }).drop_nulls().filter(pl.col("target").is_finite())
+    if feature.dtype.is_numeric():
+        pairs = pairs.with_columns(pl.col("feature").cast(pl.Float64))
+        pairs = pairs.filter(pl.col("feature").is_finite())
+
+    if pairs.height < 2 or pairs["target"].n_unique() < 2:
+        return None
+    if pairs["feature"].n_unique() == 1:
+        return 0.0
+
+    if feature.dtype.is_numeric():
+        r = pairs.select(pl.corr("feature", "target")).item()
+        return min(r ** 2, 1.0) if np.isfinite(r) else None
+
+    predicted = pairs.select(pl.col("target").mean().over("feature")).to_series()
+    score = r2_score(pairs["target"].to_numpy(), predicted.to_numpy())
+    return float(score) if np.isfinite(score) else None
 
 
 def split_cat_num_cols(df: pl.DataFrame) -> tuple[list[str], list[str]]:
