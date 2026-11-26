@@ -1,5 +1,7 @@
 # Bench v1.0 -- general-purpose harness for comparing supervised ML algorithms
 # data.py: loading CSVs, validating columns, preparing i.v.'s and d.v.'s
+import re
+
 import numpy as np
 import polars as pl
 from sklearn.metrics import r2_score
@@ -10,6 +12,9 @@ from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.pipeline import Pipeline
 
 from bench.bench_types import Task
+
+
+MAX_CATEGORICAL_LEVELS = 100
 
 
 def separate_Xy(
@@ -63,6 +68,27 @@ def split_cat_num_cols(df: pl.DataFrame) -> tuple[list[str], list[str]]:
         [c for c in df.columns if not df[c].dtype.is_numeric()],
         [c for c in df.columns if df[c].dtype.is_numeric()]
     )
+
+
+def default_feature_omissions(features: pl.DataFrame) -> set[str]:
+    """Identify ID-like and high-cardinality columns for the feature menu."""
+    omissions = set()
+    for column in features.get_columns():
+        if re.search(
+            r"(^|[_\s-])id($|[_\s-])", column.name, re.IGNORECASE
+        ):
+            omissions.add(column.name)
+            continue
+        if column.dtype.is_numeric():
+            continue
+
+        values = column.drop_nulls()
+        distinct = values.n_unique()
+        if distinct > 1 and distinct == len(values):
+            omissions.add(column.name)
+        elif distinct > MAX_CATEGORICAL_LEVELS:
+            omissions.add(column.name)
+    return omissions
 
 
 def extract_vault(

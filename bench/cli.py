@@ -11,6 +11,7 @@ import polars as pl
 import numpy as np
 
 from bench.data import (
+    default_feature_omissions,
     separate_Xy,
     extract_vault,
     split_cat_num_cols,
@@ -209,6 +210,9 @@ def specify_omissions(
                 else int(choice_str)
             )
             if choice == 0:
+                if columns and len(nums_to_omit) == len(columns):
+                    print("(Select at least one feature before continuing.)")
+                    continue
                 return {columns[cn-1] for cn in list(nums_to_omit)}
             elif 0 < choice < len(columns)+1:
                 if choice not in nums_to_omit:
@@ -360,9 +364,12 @@ def main():
     )
     cols_to_omit = args.omit_cols
     if cols_to_omit is None:
+        initial_omissions = saved_omissions
+        if initial_omissions is None:
+            initial_omissions = default_feature_omissions(X)
         training_target = pl.Series(y_train_val) if task == "regression" else None
         cols_to_omit = list(specify_omissions(
-            df, dv_name, X_train_val, training_target, saved_omissions
+            df, dv_name, X_train_val, training_target, initial_omissions
         ))
     if dv_name in cols_to_omit:
         raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
