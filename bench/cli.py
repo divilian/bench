@@ -27,6 +27,7 @@ from bench.regression import (
 # ANSI codes for highlighting text.
 DIM = "\033[38;2;90;90;90m"
 IV = "\033[93m"
+ALG = "\033[94m"
 DV = "\033[91m"
 TASK = "\033[1m"
 IMPORTANT = "\033[1m"
@@ -222,6 +223,43 @@ def specify_omissions(
             continue
 
 
+def choose_algorithms(
+    saved_algorithms: set[str] | None = None,
+) -> set[str]:
+    algorithms = sorted(REGRESSOR_FACTORIES)
+    enabled = set(algorithms)
+    if saved_algorithms is not None:
+        enabled.intersection_update(saved_algorithms)
+
+    while True:
+        print("\nChoose algorithms to run (0, q, or d when done):")
+        for num, algorithm in enumerate(algorithms, start=1):
+            if algorithm in enabled:
+                print(f"{num:3d}: {ALG}{algorithm}{RESET}")
+            else:
+                print(f"{num:3d}: {DIM}{algorithm}  OMITTED{RESET}")
+
+        choice_str = input("algs> ").strip().lower()
+        try:
+            choice = 0 if choice_str in {"q", "d"} else int(choice_str)
+        except ValueError:
+            print("(Please enter a whole number, q, or d.)")
+            continue
+
+        if choice == 0:
+            if enabled:
+                return enabled
+            print("(Enable at least one algorithm to continue.)")
+        elif 1 <= choice <= len(algorithms):
+            algorithm = algorithms[choice - 1]
+            if algorithm in enabled:
+                enabled.remove(algorithm)
+            else:
+                enabled.add(algorithm)
+        else:
+            print(f"(Please enter a value between 0 and {len(algorithms)}.)")
+
+
 def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
     if task_arg == "auto":
         return "regression" if column.dtype.is_numeric() else "classification"
@@ -229,7 +267,9 @@ def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
         return task_arg
 
 
-def read_run_metadata(path: Path) -> tuple[Path, str, set[str]]:
+def read_run_metadata(
+    path: Path,
+) -> tuple[Path, str, set[str], set[str] | None]:
     try:
         metadata = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
@@ -253,13 +293,21 @@ def read_run_metadata(path: Path) -> tuple[Path, str, set[str]]:
             f"Expected column names in 'omitted_columns' in {path}."
         )
 
+    algorithms = metadata.get("algorithm_ids")
+    if algorithms is not None and (
+        not isinstance(algorithms, list)
+        or not all(isinstance(algorithm, str) for algorithm in algorithms)
+    ):
+        raise ValueError(f"Expected names in 'algorithm_ids' in {path}.")
+
     csv_path = Path(input_file)
     if not csv_path.is_absolute():
         # Older runs saved the CSV path as typed on the command line.
         beside_json = path.parent / csv_path
         if beside_json.is_file() or not csv_path.is_file():
             csv_path = beside_json
-    return csv_path, dv_name, set(omissions)
+    saved_algorithms = None if algorithms is None else set(algorithms)
+    return csv_path, dv_name, set(omissions), saved_algorithms
 
 
 def main():
@@ -276,8 +324,11 @@ def main():
         raise FileNotFoundError(f"No such file {args.filename}.")
     saved_dv = None
     saved_omissions = None
+    saved_algorithms = None
     if csv_path.suffix.lower() == ".json":
-        csv_path, saved_dv, saved_omissions = read_run_metadata(csv_path)
+        csv_path, saved_dv, saved_omissions, saved_algorithms = (
+            read_run_metadata(csv_path)
+        )
     if csv_path.suffix.lower() != ".csv":
         raise ValueError("Expected a CSV data file or Bench JSON metadata.")
     if not csv_path.is_file():
@@ -332,7 +383,7 @@ def main():
 
     if task == "regression":
         if args.only_algs is None and args.skip_algs is None:
-            algorithm_ids = set(REGRESSOR_FACTORIES.keys())
+            algorithm_ids = choose_algorithms(saved_algorithms)
         elif args.only_algs is None and args.skip_algs is not None:
             unk = [
                 a
