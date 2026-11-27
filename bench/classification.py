@@ -7,12 +7,13 @@ from typing import Any, Protocol
 
 import numpy as np
 import polars as pl
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeClassifier
+from sklearn.utils.validation import check_is_fitted
 
 from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar, model_progress_bars
@@ -76,10 +77,37 @@ def make_logistic_reg(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     )
 
 
+class DTWithPathPruning(ClassifierMixin, BaseEstimator):
+    """Choose a pruning alpha from the current training fold's path."""
+
+    def __init__(self, *, min_samples_leaf=5, path_fraction=0.0, seed=None):
+        self.min_samples_leaf = min_samples_leaf
+        self.path_fraction = path_fraction
+        self.seed = seed
+
+    def fit(self, X, y):
+        if not 0.0 <= self.path_fraction <= 1.0:
+            raise ValueError("path_fraction must be between 0 and 1.")
+
+        tree = DecisionTreeClassifier(
+            min_samples_leaf=self.min_samples_leaf, random_state=self.seed,
+        )
+        alphas = np.unique(tree.cost_complexity_pruning_path(X, y).ccp_alphas)
+        index = int(self.path_fraction * (len(alphas) - 1))
+        self.ccp_alpha_ = float(alphas[index])
+        self.tree_ = tree.set_params(ccp_alpha=self.ccp_alpha_).fit(X, y)
+        self.classes_ = self.tree_.classes_
+        return self
+
+    def predict(self, X):
+        check_is_fitted(self, "tree_")
+        return self.tree_.predict(X)
+
+
 def make_decision_tree(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     return (
-        DecisionTreeClassifier(min_samples_leaf=5, random_state=seed),
-        {'model__ccp_alpha': [0.0, 0.0001, 0.001, 0.01, 0.05]},
+        DTWithPathPruning(min_samples_leaf=5, seed=seed),
+        {'model__path_fraction': np.linspace(0.0, 1.0, 20)},
     )
 
 
