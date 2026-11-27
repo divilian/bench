@@ -356,6 +356,9 @@ def read_run_metadata(
         if beside_json.is_file() or not csv_path.is_file():
             csv_path = beside_json
     saved_algorithms = None if algorithms is None else set(algorithms)
+    if saved_algorithms is not None and "tree-clf" in saved_algorithms:
+        saved_algorithms.remove("tree-clf")
+        saved_algorithms.add("pruned-tree")
     return csv_path, dv_name, set(omissions), saved_algorithms, metadata.get("task")
 
 
@@ -434,9 +437,9 @@ def main():
                          f"dependent variable. Check --dv {dv_name!r}.")
 
         task_arg = args.task
-        if task_arg is None and dv_name == saved_dv and saved_task in get_args(Task.__value__):
-            if args.dv is not None or not only_tasks or saved_task in only_tasks:
-                task_arg = saved_task
+        if (task_arg is None and not args.only_algs and dv_name == saved_dv
+                and saved_task in get_args(Task.__value__)):
+            task_arg = saved_task
         task = determine_task(task_arg or "auto", df[dv_name])
 
         if only_tasks and task not in only_tasks:

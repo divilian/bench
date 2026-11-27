@@ -12,6 +12,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.tree import DecisionTreeClassifier
 
 from bench.data import make_preprocessor
 from bench.util import fit_with_progress_bar, model_progress_bars
@@ -75,10 +76,18 @@ def make_logistic_reg(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     )
 
 
+def make_decision_tree(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+    return (
+        DecisionTreeClassifier(min_samples_leaf=5, random_state=seed),
+        {'model__ccp_alpha': [0.0, 0.0001, 0.001, 0.01, 0.05]},
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     'log-reg': ('Logistic Regression', make_logistic_reg),
+    'pruned-tree': ('Decision tree classifier with cost-complexity pruning', make_decision_tree),
 }
 
 
