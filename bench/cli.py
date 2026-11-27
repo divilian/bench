@@ -36,7 +36,6 @@ TASK = "\033[1m"
 IMPORTANT = "\033[1m"
 RESET = "\033[0m"
 
-OUTFILE = "bench_out.csv"
 
 def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -472,9 +471,10 @@ def main():
             for result in results
         ]).sort("CV MSE")
         print(table)
-        metadata_path = Path(OUTFILE).with_suffix(".json")
+        results_path = Path(f"{csv_path.stem}_out.csv")
+        metadata_path = Path(f"{csv_path.stem}_out.json")
         existing_outputs = [
-            str(path) for path in (Path(OUTFILE), metadata_path)
+            str(path) for path in (results_path, metadata_path)
             if path.exists()
         ]
         if (
@@ -494,11 +494,13 @@ def main():
                 "quick": args.quick,
                 "cv_folds": NUM_CV_FOLDS,
             }
-            table.write_csv(OUTFILE)
+            table.write_csv(results_path)
             metadata_path.write_text(
                 json.dumps(metadata, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",
             )
+            print(f"Wrote results to {results_path} and metadata to",
+                f"{metadata_path}.")
 
     else:
         print("Sorry, classification not implemented yet.")
