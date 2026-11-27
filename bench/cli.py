@@ -2,12 +2,14 @@
 # cli.py: argument parsing, interactive menus, orchestration
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
 from typing import get_args
 
 import polars as pl
+import polars.selectors as cs
 import numpy as np
 
 from bench.data import (
@@ -207,6 +209,14 @@ def specify_omissions(
         try:
             if choice_str.strip().startswith("q"):
                 sys.exit()
+            range_match = re.fullmatch(r"([0-9]+)\s*[-,]\s*([0-9]+)", choice_str)
+            if range_match:
+                start, end = map(int, range_match.groups())
+                if 1 <= start <= end <= len(columns):
+                    nums_to_omit.update(range(start, end + 1))
+                else:
+                    print(f"(Enter an ascending range from 1 to {len(columns)}.)")
+                continue
             choice = (
                 0 if not choice_str or choice_str.startswith("d")
                 else int(choice_str)
@@ -225,7 +235,7 @@ def specify_omissions(
                 print(f"(Please enter value between 0 and {len(columns)}.)")
                 continue
         except (ValueError, TypeError):
-            print("(Please enter a whole number, d(one) or q(uit).)")
+            print("(Enter a number, a range like 5-93, d(one) or q(uit).)")
             continue
 
 
@@ -252,12 +262,24 @@ def choose_algorithms(
         try:
             if choice_str.strip().startswith("q"):
                 sys.exit()
+            range_match = re.fullmatch(
+                r"([0-9]+)\s*[-,]\s*([0-9]+)", choice_str
+            )
+            if range_match:
+                start, end = map(int, range_match.groups())
+                if 1 <= start <= end <= len(algorithms):
+                    enabled.difference_update(algorithms[start - 1:end])
+                else:
+                    print(
+                        f"(Enter an ascending range from 1 to {len(algorithms)}.)"
+                    )
+                continue
             choice = (
                 0 if not choice_str or choice_str.startswith("d")
                 else int(choice_str)
             )
         except ValueError:
-            print("(Please enter a whole number, d(one) or q(uit).)")
+            print("(Enter a number, a range like 2-5, d(one) or q(uit).)")
             continue
 
         if choice == 0:
@@ -363,6 +385,7 @@ def main():
     task = determine_task(args.task, df[dv_name])
 
     X, y = separate_Xy(df, dv_name)
+    X = X.with_columns(cs.boolean().cast(pl.String))
     X_train_val, _X_vault, y_train_val, _y_vault = extract_vault(
         X,
         y,
