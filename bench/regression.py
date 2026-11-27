@@ -28,7 +28,7 @@ from sklearn.utils.validation import check_is_fitted
 from xgboost import XGBRegressor
 
 from bench.data import make_preprocessor
-from bench.util import fit_with_progress_bar, regression_progress_bars
+from bench.util import fit_with_progress_bar, model_progress_bars
 
 
 NUM_CV_FOLDS = 10
@@ -529,7 +529,7 @@ def benchmark_regression(
         (algorithm_id, hyperparams)
         for algorithm_id, (_, hyperparams) in regressors.items()
     )
-    with regression_progress_bars(param_grids, cv=NUM_CV_FOLDS) as bars:
+    with model_progress_bars(param_grids, cv=NUM_CV_FOLDS) as bars:
         for algorithm_id, (regressor, hyperparams) in regressors.items():
             preprocessing = (
                 'passthrough' if isinstance(regressor, ForwardSubset)

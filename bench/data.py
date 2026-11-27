@@ -4,7 +4,8 @@ import re
 
 import numpy as np
 import polars as pl
-from sklearn.metrics import r2_score
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score, r2_score
 from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
@@ -55,6 +56,23 @@ def univariate_r2(feature: pl.Series, target: pl.Series) -> float | None:
     predicted = pairs.select(pl.col("target").mean().over("feature")).to_series()
     score = r2_score(pairs["target"].to_numpy(), predicted.to_numpy())
     return float(score) if np.isfinite(score) else None
+
+
+def univariate_macro_f1(feature: pl.Series, target: pl.Series) -> float | None:
+    """Score one predictor with logistic regression on the same training rows."""
+    pairs = pl.DataFrame({"feature": feature, "target": target}).drop_nulls()
+    if feature.dtype.is_numeric():
+        pairs = pairs.filter(pl.col("feature").is_finite())
+    if pairs.height < 2 or pairs["target"].n_unique() < 2:
+        return None
+
+    X, y = separate_Xy(pairs, "target")
+    model = Pipeline([
+        ("preprocessor", make_preprocessor(*split_cat_num_cols(X))),
+        ("model", LogisticRegression(max_iter=1000)),
+    ])
+    predictions = model.fit(X, y).predict(X)
+    return float(f1_score(y, predictions, average="macro"))
 
 
 def split_cat_num_cols(df: pl.DataFrame) -> tuple[list[str], list[str]]:

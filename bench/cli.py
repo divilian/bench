@@ -18,8 +18,10 @@ from bench.data import (
     extract_vault,
     split_cat_num_cols,
     univariate_r2,
+    univariate_macro_f1,
 )
 from bench.bench_types import Task, TaskChoice
+from bench.classification import benchmark_classification, CLASSIFIER_FACTORIES
 from bench.regression import (
     benchmark_regression,
     NUM_CV_FOLDS,
@@ -55,7 +57,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         "--task",
         type=str,
         choices=get_args(TaskChoice.__value__),
-        default="auto",
+        default=None,
         help="Force classification or regression."
     )
     parser.add_argument(
@@ -74,14 +76,14 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--only-algs",
         nargs="+",
-        choices=sorted(list(REGRESSOR_FACTORIES.keys())),
+        choices=sorted(REGRESSOR_FACTORIES.keys() | CLASSIFIER_FACTORIES.keys()),
         metavar="ALG",
         help="Algorithms to run. Choose from %(choices)s."
     )
     parser.add_argument(
         "--skip-algs",
         nargs="+",
-        choices=sorted(list(REGRESSOR_FACTORIES.keys())),
+        choices=sorted(REGRESSOR_FACTORIES.keys() | CLASSIFIER_FACTORIES.keys()),
         metavar="ALG",
         help="Algorithms to skip. Choose from %(choices)s."
     )
@@ -92,7 +94,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "-v", "--vault", action="store_true",
-        help="Report final held-out MSE and R² for each regression model."
+        help="Report final held-out scores for each model."
     )
     return parser.parse_args(args)
 
@@ -170,19 +172,24 @@ def specify_omissions(
     df: pl.DataFrame,
     dv_name: str,
     training_features: pl.DataFrame,
-    training_target: pl.Series | None,
+    training_target: pl.Series,
     initial_omissions: set[str] | None = None,
+    *,
+    task: Task = "regression",
 ) -> set[str]:
     columns = sorted(set(df.columns) - {dv_name})
     descriptions = [describe_column(training_features[col]) for col in columns]
     width = max((len(label) for label, _ in descriptions), default=0)
+    metric, scorer = (
+        ("R²", univariate_r2) if task == "regression"
+        else ("Macro F1", univariate_macro_f1)
+    )
     scores = [
-        univariate_r2(training_features[col], training_target)
-        if training_target is not None else None
+        scorer(training_features[col], training_target)
         for col in columns
     ]
     score_labels = [
-        f"R²={score:.4f}" if score is not None else "R²=n/a"
+        f"{metric}={score:.4f}" if score is not None else f"{metric}=n/a"
         for score in scores
     ]
     score_width = max(9, max(map(len, score_labels), default=0))
@@ -243,9 +250,10 @@ def specify_omissions(
 
 
 def choose_algorithms(
+    factories,
     saved_algorithms: set[str] | None = None,
 ) -> set[str]:
-    algorithms = list(REGRESSOR_FACTORIES)
+    algorithms = list(factories)
     width = max(map(len, algorithms), default=0)
     enabled = set(algorithms)
     if saved_algorithms is not None:
@@ -254,7 +262,7 @@ def choose_algorithms(
     while True:
         print("\nChoose algorithms to omit (0 or (d)one, or (q)uit):")
         for num, algorithm in enumerate(algorithms, start=1):
-            description, _ = REGRESSOR_FACTORIES[algorithm]
+            description, _ = factories[algorithm]
             label = f"{algorithm:<{width}}  {description}"
             if algorithm in enabled:
                 print(f"{num:3d}: {ALG}{label}{RESET}")
@@ -308,7 +316,7 @@ def determine_task(task_arg: TaskChoice, column: pl.Series) -> Task:
 
 def read_run_metadata(
     path: Path,
-) -> tuple[Path, str, set[str], set[str] | None]:
+) -> tuple[Path, str, set[str], set[str] | None, Task | None]:
     try:
         metadata = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
@@ -346,7 +354,7 @@ def read_run_metadata(
         if beside_json.is_file() or not csv_path.is_file():
             csv_path = beside_json
     saved_algorithms = None if algorithms is None else set(algorithms)
-    return csv_path, dv_name, set(omissions), saved_algorithms
+    return csv_path, dv_name, set(omissions), saved_algorithms, metadata.get("task")
 
 
 def main():
@@ -361,11 +369,12 @@ def main():
     csv_path = Path(args.filename)
     if not csv_path.is_file():
         raise FileNotFoundError(f"No such file {args.filename}.")
+    saved_task = None
     saved_dv = None
     saved_omissions = None
     saved_algorithms = None
     if csv_path.suffix.lower() == ".json":
-        csv_path, saved_dv, saved_omissions, saved_algorithms = (
+        csv_path, saved_dv, saved_omissions, saved_algorithms, saved_task = (
             read_run_metadata(csv_path)
         )
     if csv_path.suffix.lower() != ".csv":
@@ -385,7 +394,10 @@ def main():
     if dv_name not in df.columns:
         raise ValueError(f"No such column {dv_name} in {csv_path}.")
 
-    task = determine_task(args.task, df[dv_name])
+    task_arg = args.task
+    if task_arg is None and dv_name == saved_dv and saved_task in get_args(Task.__value__):
+        task_arg = saved_task
+    task = determine_task(task_arg or "auto", df[dv_name])
 
     X, y = separate_Xy(df, dv_name)
     X = X.with_columns(cs.boolean().cast(pl.String))
@@ -400,9 +412,9 @@ def main():
         initial_omissions = saved_omissions
         if initial_omissions is None:
             initial_omissions = default_feature_omissions(X_train_val)
-        training_target = pl.Series(y_train_val) if task == "regression" else None
+        training_target = pl.Series(y_train_val)
         cols_to_omit = list(specify_omissions(
-            df, dv_name, X_train_val, training_target, initial_omissions
+            df, dv_name, X_train_val, training_target, initial_omissions, task=task
         ))
     if dv_name in cols_to_omit:
         raise ValueError(f"Cannot omit dependent variable '{dv_name}'.")
@@ -425,94 +437,113 @@ def main():
             f"{RESET}, {IV}".join(num_col_names) + f"{RESET}")
 
     if task == "regression":
-        if args.only_algs is None and args.skip_algs is None:
-            algorithm_ids = choose_algorithms(saved_algorithms)
-        elif args.only_algs is None and args.skip_algs is not None:
-            unk = [
-                a
-                for a in args.skip_algs
-                if a not in REGRESSOR_FACTORIES.keys()
-            ]
-            if unk:
-                sys.exit(f"Unknown algorithms: {', '.join(unk)}")
-            algorithm_ids = set(REGRESSOR_FACTORIES.keys()) - set(args.skip_algs)
-        elif args.only_algs is not None and args.skip_algs is None:
-            unk = [
-                a
-                for a in args.only_algs
-                if a not in REGRESSOR_FACTORIES.keys()
-            ]
-            if unk:
-                sys.exit(f"Unknown algorithms: {', '.join(unk)}")
-            algorithm_ids = set(args.only_algs)
-        else:
-            sys.exit(
-                f"Only one of {'only-algs', 'skip-algs'} can be specified."
-            )
+        factories = REGRESSOR_FACTORIES
+        benchmark = benchmark_regression
+    else:
+        factories = CLASSIFIER_FACTORIES
+        benchmark = benchmark_classification
 
-        results = benchmark_regression(
-            X_train_val,
-            y_train_val,
-            cat_col_names,
-            num_col_names,
-            seed=args.seed,
-            algorithm_ids=algorithm_ids,
-            quick=args.quick,
-            vault=(X_vault.drop(cols_to_omit), y_vault) if args.vault else None,
+    if args.only_algs is None and args.skip_algs is None:
+        algorithm_ids = choose_algorithms(factories, saved_algorithms)
+    elif args.only_algs is None and args.skip_algs is not None:
+        unk = [
+            a
+            for a in args.skip_algs
+            if a not in factories.keys()
+        ]
+        if unk:
+            sys.exit(f"Unknown algorithms: {', '.join(unk)}")
+        algorithm_ids = set(factories.keys()) - set(args.skip_algs)
+    elif args.only_algs is not None and args.skip_algs is None:
+        unk = [
+            a
+            for a in args.only_algs
+            if a not in factories.keys()
+        ]
+        if unk:
+            sys.exit(f"Unknown algorithms: {', '.join(unk)}")
+        algorithm_ids = set(args.only_algs)
+    else:
+        sys.exit(
+            f"Only one of {'only-algs', 'skip-algs'} can be specified."
         )
 
-        table = pl.DataFrame([
-            {
-                "Model": result.model_name,
-                "Hyperparameters": ", ".join(
-                    f"{name}={value:.4g}"
-                    if isinstance(value, (float, np.floating))
-                    else f"{name}={value}"
-                    for name, value in result.hyperparams.items()
-                ) or "—",
+    if not algorithm_ids:
+        sys.exit("Select at least one algorithm.")
+
+    results = benchmark(
+        X_train_val,
+        y_train_val,
+        cat_col_names,
+        num_col_names,
+        seed=args.seed,
+        algorithm_ids=algorithm_ids,
+        quick=args.quick,
+        vault=(X_vault.drop(cols_to_omit), y_vault) if args.vault else None,
+    )
+
+    table = pl.DataFrame([
+        {
+            "Model": result.model_name,
+            "Hyperparameters": ", ".join(
+                f"{name}={value:.4g}"
+                if isinstance(value, (float, np.floating))
+                else f"{name}={value}"
+                for name, value in result.hyperparams.items()
+            ) or "—",
+            **({
                 "CV MSE": float(result.mean_mse),
                 "CV R²": float(result.mean_r2),
                 **({
                     "Vault MSE": result.vault_mse,
                     "Vault R²": result.vault_r2,
                 } if args.vault else {}),
-            }
-            for result in results
-        ]).sort("CV MSE")
-        if args.vault:
-            print("If these scores influence model choice or tuning, "
-                  "use a fresh holdout for your final evaluation.")
-        print(table)
-        results_path = Path(f"{csv_path.stem}_out.csv")
-        metadata_path = Path(f"{csv_path.stem}_out.json")
-        existing_outputs = [
-            str(path) for path in (results_path, metadata_path)
-            if path.exists()
-        ]
-        if (
-            not existing_outputs
-            or input(
-                f"Overwrite {', '.join(existing_outputs)}? (y/n) "
-            ).lower().startswith("y")
-        ):
-            metadata = {
-                "input_file": str(csv_path.resolve()),
-                "task": task,
-                "dependent_variable": dv_name,
-                "feature_columns": X.columns,
-                "omitted_columns": sorted(set(cols_to_omit)),
-                "algorithm_ids": sorted(algorithm_ids),
-                "seed": args.seed,
-                "quick": args.quick,
-                "cv_folds": NUM_CV_FOLDS,
-            }
-            table.write_csv(results_path)
-            metadata_path.write_text(
-                json.dumps(metadata, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
-            )
-            print(f"Wrote results to {results_path} and metadata to",
-                f"{metadata_path}.")
+            } if task == "regression" else {
+                "CV Macro F1": float(result.mean_f1_macro),
+                "CV Accuracy": float(result.mean_accuracy),
+                **({
+                    "Vault Macro F1": result.vault_f1_macro,
+                    "Vault Accuracy": result.vault_accuracy,
+                } if args.vault else {}),
+            }),
+        }
+        for result in results
+    ]).sort(
+        "CV MSE" if task == "regression" else "CV Macro F1",
+        descending=task == "classification",
+    )
+    if args.vault:
+        print("If these scores influence model choice or tuning, "
+              "use a fresh holdout for your final evaluation.")
+    print(table)
+    results_path = Path(f"{csv_path.stem}_out.csv")
+    metadata_path = Path(f"{csv_path.stem}_out.json")
+    existing_outputs = [
+        str(path) for path in (results_path, metadata_path)
+        if path.exists()
+    ]
+    if (
+        not existing_outputs
+        or input(
+            f"Overwrite {', '.join(existing_outputs)}? (y/n) "
+        ).lower().startswith("y")
+    ):
+        metadata = {
+            "input_file": str(csv_path.resolve()),
+            "task": task,
+            "dependent_variable": dv_name,
+            "feature_columns": X.columns,
+            "omitted_columns": sorted(set(cols_to_omit)),
+            "algorithm_ids": sorted(algorithm_ids),
+            "seed": args.seed,
+            "quick": args.quick,
+            "cv_folds": NUM_CV_FOLDS,
+        }
+        table.write_csv(results_path)
+        metadata_path.write_text(
+            json.dumps(metadata, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        print(f"Wrote results to {results_path} and metadata to",
+            f"{metadata_path}.")
 
-    else:
-        print("Sorry, classification not implemented yet.")

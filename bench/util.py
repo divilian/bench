@@ -14,7 +14,7 @@ def _progress_bar(param_grid, cv: int, label: str, **kwargs) -> tqdm:
 
 
 @contextmanager
-def regression_progress_bars(param_grids, *, cv: int):
+def model_progress_bars(param_grids, *, cv: int):
     with ExitStack() as stack:
         bars = {
             label: stack.enter_context(
