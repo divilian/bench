@@ -32,6 +32,7 @@ from bench.regression import (
 # ANSI codes for highlighting text.
 DIM = "\033[38;2;90;90;90m"
 IV = "\033[93m"
+CLASSIFICATION_ALG = "\033[38;2;255;165;0m"
 ALG = "\033[94m"
 DV = "\033[91m"
 TASK = "\033[1m"
@@ -253,6 +254,7 @@ def choose_algorithms(
     factories,
     saved_algorithms: set[str] | None = None,
 ) -> set[str]:
+    color = CLASSIFICATION_ALG if factories is CLASSIFIER_FACTORIES else ALG
     algorithms = list(factories)
     width = max(map(len, algorithms), default=0)
     enabled = set(algorithms)
@@ -265,7 +267,7 @@ def choose_algorithms(
             description, _ = factories[algorithm]
             label = f"{algorithm:<{width}}  {description}"
             if algorithm in enabled:
-                print(f"{num:3d}: {ALG}{label}{RESET}")
+                print(f"{num:3d}: {color}{label}{RESET}")
             else:
                 print(f"{num:3d}: {DIM}{label}  OMITTED{RESET}")
 
@@ -366,6 +368,22 @@ def main():
     pl.Config.set_tbl_rows(-1)
 
     args = parse_args()
+    only_tasks = set()
+    if args.only_algs:
+        selected = set(args.only_algs)
+        if selected <= REGRESSOR_FACTORIES.keys():
+            only_tasks.add("regression")
+        if selected <= CLASSIFIER_FACTORIES.keys():
+            only_tasks.add("classification")
+        if not only_tasks:
+            sys.exit("--only-algs cannot mix classification-only and "
+                     "regression-only algorithms.")
+        if args.task in ("regression", "classification"):
+            if args.task not in only_tasks:
+                sys.exit(f"The selected algorithms cannot all run "
+                         f"with --task {args.task}.")
+            only_tasks = {args.task}
+
     csv_path = Path(args.filename)
     if not csv_path.is_file():
         raise FileNotFoundError(f"No such file {args.filename}.")
@@ -384,29 +402,88 @@ def main():
 
     df = pl.read_csv(csv_path)
 
-    if args.dv is None:
-        if saved_dv is not None and saved_dv not in df.columns:
-            raise ValueError(f"No such saved column {saved_dv!r} in {csv_path}.")
-        dv_name = choose_dv(df, saved_dv)
-    else:
-        dv_name = args.dv
+    menu_df = df
+    if args.dv is None and len(only_tasks) == 1:
+        columns = [
+            col for col in df.columns
+            if determine_task("auto", df[col]) in only_tasks
+        ]
+        if not columns:
+            sys.exit("No eligible dependent variables for the selected algorithms.")
+        menu_df = df.select(columns)
 
-    if dv_name not in df.columns:
-        raise ValueError(f"No such column {dv_name} in {csv_path}.")
+    while True:
+        if args.dv is None:
+            if saved_dv is not None and saved_dv not in df.columns:
+                raise ValueError(f"No such saved column {saved_dv!r} in {csv_path}.")
+            default = saved_dv if saved_dv in menu_df.columns else None
+            dv_name = choose_dv(menu_df, default)
+        else:
+            dv_name = args.dv
 
-    task_arg = args.task
-    if task_arg is None and dv_name == saved_dv and saved_task in get_args(Task.__value__):
-        task_arg = saved_task
-    task = determine_task(task_arg or "auto", df[dv_name])
+        if dv_name not in df.columns:
+            raise ValueError(f"No such column {dv_name} in {csv_path}.")
 
-    X, y = separate_Xy(df, dv_name)
-    X = X.with_columns(cs.boolean().cast(pl.String))
-    X_train_val, X_vault, y_train_val, y_vault = extract_vault(
-        X,
-        y,
-        task,
-        random_state=args.seed,
-    )
+        task_arg = args.task
+        if task_arg is None and dv_name == saved_dv and saved_task in get_args(Task.__value__):
+            if args.dv is not None or not only_tasks or saved_task in only_tasks:
+                task_arg = saved_task
+        task = determine_task(task_arg or "auto", df[dv_name])
+
+        if only_tasks and task not in only_tasks:
+            sys.exit(f"The selected algorithms cannot all run {task} "
+                     f"on {dv_name!r}.")
+
+        present = df[dv_name].is_not_null()
+        if df[dv_name].dtype.is_float():
+            present = present & df[dv_name].is_not_nan()
+        labeled = df.filter(present)
+        dropped = df.height - labeled.height
+        if dropped:
+            print(f"Dropped {dropped:,} rows with missing {dv_name!r}; "
+                  f"using {labeled.height:,} labeled rows.")
+
+        X, y = separate_Xy(labeled, dv_name)
+        X = X.with_columns(cs.boolean().cast(pl.String))
+        try:
+            if not labeled.height:
+                raise ValueError("No labeled rows remain.")
+            if task == "classification":
+                labels, counts = np.unique(y, return_counts=True)
+                if len(labels) < 2:
+                    raise ValueError("Classification requires at least two classes.")
+                if counts.min() == 1:
+                    raise ValueError(
+                        f"Class {labels[counts.argmin()]!r} occurs only once. "
+                        "A stratified vault split needs at least two rows per class."
+                    )
+            X_train_val, X_vault, y_train_val, y_vault = extract_vault(
+                X,
+                y,
+                task,
+                random_state=args.seed,
+            )
+            if task == "classification":
+                labels, counts = np.unique(y_train_val, return_counts=True)
+                if counts.min() < NUM_CV_FOLDS:
+                    raise ValueError(
+                        f"Class {labels[counts.argmin()]!r} has {counts.min()} "
+                        f"training rows after the vault split; {NUM_CV_FOLDS}-fold "
+                        f"classification needs at least {NUM_CV_FOLDS} per class."
+                    )
+            elif X_train_val.height < 2 * NUM_CV_FOLDS:
+                raise ValueError(
+                    f"Only {X_train_val.height} training rows remain after the "
+                    f"vault split; regression needs at least {2 * NUM_CV_FOLDS}."
+                )
+        except ValueError as exc:
+            message = f"Cannot use {dv_name!r} as the dependent variable: {exc}"
+            if args.dv is not None:
+                sys.exit(message)
+            print(message, "Choose another dependent variable.")
+            continue
+        df = labeled
+        break
     cols_to_omit = args.omit_cols
     if cols_to_omit is None:
         initial_omissions = saved_omissions
@@ -446,22 +523,17 @@ def main():
     if args.only_algs is None and args.skip_algs is None:
         algorithm_ids = choose_algorithms(factories, saved_algorithms)
     elif args.only_algs is None and args.skip_algs is not None:
-        unk = [
-            a
-            for a in args.skip_algs
-            if a not in factories.keys()
-        ]
-        if unk:
-            sys.exit(f"Unknown algorithms: {', '.join(unk)}")
-        algorithm_ids = set(factories.keys()) - set(args.skip_algs)
+        algorithm_ids = set(factories) - set(args.skip_algs)
+        if not algorithm_ids:
+            sys.exit(f"No {task} algorithms remain after --skip-algs.")
     elif args.only_algs is not None and args.skip_algs is None:
-        unk = [
-            a
-            for a in args.only_algs
-            if a not in factories.keys()
-        ]
-        if unk:
-            sys.exit(f"Unknown algorithms: {', '.join(unk)}")
+        incompatible = [a for a in args.only_algs if a not in factories]
+        if incompatible:
+            other = "regression" if task == "classification" else "classification"
+            sys.exit(
+                f"--only-algs: {', '.join(incompatible)} only available for "
+                f"{other}. Available {task} algorithms: {', '.join(factories)}."
+            )
         algorithm_ids = set(args.only_algs)
     else:
         sys.exit(
