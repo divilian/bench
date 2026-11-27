@@ -113,8 +113,12 @@ manually.
 `bench` uses 10-fold cross-validation on the remaining 80% of rows. For each
 algorithm it chooses the settings with the lowest mean validation MSE, then
 reports mean validation MSE and R² for those settings. The table is sorted by
-MSE. These scores come from the folds used to choose the settings. `bench`
-currently reserves the holdout without scoring it.
+MSE. These scores come from the folds used to choose the settings.
+Pass `-v` or `--vault` to append **Vault MSE** and **Vault R²** to the
+table and CSV. Each score uses the selected pipeline refitted on the full
+training partition. If
+these scores influence model choice or tuning, use a fresh holdout for your
+final evaluation.
 
 Numeric features are median-imputed and scaled. Categorical features are
 imputed with their most frequent value and one-hot encoded. The feature menu's

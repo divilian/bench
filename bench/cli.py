@@ -90,6 +90,10 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Use only the first value of each hyperparameter in each grid."
     )
+    parser.add_argument(
+        "-v", "--vault", action="store_true",
+        help="Report final held-out MSE and R² for each regression model."
+    )
     return parser.parse_args(args)
 
 
@@ -170,7 +174,7 @@ def specify_omissions(
     initial_omissions: set[str] | None = None,
 ) -> set[str]:
     columns = sorted(set(df.columns) - {dv_name})
-    descriptions = [describe_column(df[col]) for col in columns]
+    descriptions = [describe_column(training_features[col]) for col in columns]
     width = max((len(label) for label, _ in descriptions), default=0)
     scores = [
         univariate_r2(training_features[col], training_target)
@@ -385,7 +389,7 @@ def main():
 
     X, y = separate_Xy(df, dv_name)
     X = X.with_columns(cs.boolean().cast(pl.String))
-    X_train_val, _X_vault, y_train_val, _y_vault = extract_vault(
+    X_train_val, X_vault, y_train_val, y_vault = extract_vault(
         X,
         y,
         task,
@@ -395,7 +399,7 @@ def main():
     if cols_to_omit is None:
         initial_omissions = saved_omissions
         if initial_omissions is None:
-            initial_omissions = default_feature_omissions(X)
+            initial_omissions = default_feature_omissions(X_train_val)
         training_target = pl.Series(y_train_val) if task == "regression" else None
         cols_to_omit = list(specify_omissions(
             df, dv_name, X_train_val, training_target, initial_omissions
@@ -454,6 +458,7 @@ def main():
             seed=args.seed,
             algorithm_ids=algorithm_ids,
             quick=args.quick,
+            vault=(X_vault.drop(cols_to_omit), y_vault) if args.vault else None,
         )
 
         table = pl.DataFrame([
@@ -467,9 +472,16 @@ def main():
                 ) or "—",
                 "CV MSE": float(result.mean_mse),
                 "CV R²": float(result.mean_r2),
+                **({
+                    "Vault MSE": result.vault_mse,
+                    "Vault R²": result.vault_r2,
+                } if args.vault else {}),
             }
             for result in results
         ]).sort("CV MSE")
+        if args.vault:
+            print("If these scores influence model choice or tuning, "
+                  "use a fresh holdout for your final evaluation.")
         print(table)
         results_path = Path(f"{csv_path.stem}_out.csv")
         metadata_path = Path(f"{csv_path.stem}_out.json")

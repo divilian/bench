@@ -16,6 +16,7 @@ from sklearn.ensemble import (
     GradientBoostingRegressor,
 )
 from sklearn.linear_model import LinearRegression, Ridge, Lasso
+from sklearn.metrics import mean_squared_error, r2_score
 from sklearn.model_selection import (
     GridSearchCV, ParameterGrid, cross_val_score,
 )
@@ -38,6 +39,8 @@ class RegressionResult:
     hyperparams: dict
     mean_mse: float
     mean_r2: float
+    vault_mse: float | None = None
+    vault_r2: float | None = None
 
 
 # A reg spec is a 2-tuple with a (possibly decorated) regressor model object, 
@@ -487,6 +490,7 @@ def benchmark_regression(
     seed: int,
     algorithm_ids: set[str] | None = None,
     quick: bool = False,
+    vault: tuple[pl.DataFrame, np.ndarray] | None = None,
 ) -> list[RegressionResult]:
     """
     Given a labeled training data set with (possibly) both categorical and
@@ -543,6 +547,13 @@ def benchmark_regression(
                 label=algorithm_id,
                 bar=bars[algorithm_id],
             )
+            vault_mse = None
+            vault_r2 = None
+            if vault is not None:
+                X_vault, y_vault = vault
+                predictions = results[2].predict(X_vault)
+                vault_mse = float(mean_squared_error(y_vault, predictions))
+                vault_r2 = float(r2_score(y_vault, predictions))
             metrics = results[0]
             hypers = {
                 k.removeprefix('model__').removeprefix('estimator__'): (
@@ -556,6 +567,8 @@ def benchmark_regression(
                     hyperparams=hypers,
                     mean_mse=-metrics['mean_test_neg_mean_squared_error'],
                     mean_r2=metrics['mean_test_r2'],
+                    vault_mse=vault_mse,
+                    vault_r2=vault_r2,
                 )
             )
     return result_objs
