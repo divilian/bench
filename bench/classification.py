@@ -16,6 +16,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import GridSearchCV
 from sklearn.pipeline import Pipeline
+from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.utils.validation import check_is_fitted
 
@@ -164,6 +165,16 @@ def make_random_forest(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     )
 
 
+def make_svm(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+    return (
+        SVC(),
+        {
+            'model__kernel': ['linear', 'rbf', 'poly'],
+            'model__C': np.logspace(-4, 2, 10),
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
@@ -173,6 +184,7 @@ CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     'adaboosted-trees': ('AdaBoosted decision trees', make_adaboosted_trees),
     'gradboosted-trees': ('Gradient-boosted decision trees', make_gradboosted_trees),
     'RF': ('Random Forest', make_random_forest),
+    'SVM': ('Support Vector Classification', make_svm),
 }
 
 
