@@ -8,7 +8,7 @@ from typing import Any, Protocol
 import numpy as np
 import polars as pl
 from sklearn.base import BaseEstimator, ClassifierMixin
-from sklearn.ensemble import BaggingClassifier
+from sklearn.ensemble import BaggingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import GridSearchCV
@@ -126,12 +126,24 @@ def make_bagged_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     )
 
 
+def make_random_forest(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        RandomForestClassifier(n_estimators=100, random_state=seed),
+        {
+            'model__max_depth': [5, 10, 20, 40, None],
+            'model__max_features': list(range(5, n_predictors // 2)) + ['sqrt'],
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     'log-reg': ('Logistic Regression', make_logistic_reg),
     'pruned-tree': ('Decision tree classifier with cost-complexity pruning', make_decision_tree),
     'bagged-trees': ('Bagged decision trees', make_bagged_trees),
+    'RF': ('Random Forest', make_random_forest),
 }
 
 
