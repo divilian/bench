@@ -23,6 +23,7 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.utils.validation import check_is_fitted
 
 from bench.data import make_preprocessor
+from bench.forward_subset import ForwardSubsetBase
 from bench.util import fit_with_progress_bar, model_progress_bars
 
 
@@ -81,6 +82,29 @@ def make_logistic_reg(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     return (
         LogisticRegression(max_iter=1000, random_state=seed),
         {'model__C': np.logspace(-3, 2, 10)},
+    )
+
+
+class ForwardSubsetClassifier(ClassifierMixin, ForwardSubsetBase):
+    selection_scoring = 'f1_macro'
+
+    @property
+    def classes_(self):
+        check_is_fitted(self, 'pipeline_')
+        return self.pipeline_.classes_
+
+
+def make_forward_subset_logistic_reg(
+    cat_cols, num_cols, *, seed, **kwargs,
+) -> ClassifierSpec:
+    estimator, grid = make_logistic_reg(cat_cols, num_cols, seed=seed)
+    n_predictors = len(cat_cols) + len(num_cols)
+    return (
+        ForwardSubsetClassifier(estimator, cat_cols, num_cols),
+        {
+            'model__subset_size': range(1, n_predictors + 1),
+            'model__estimator__C': grid['model__C'],
+        },
     )
 
 
@@ -248,6 +272,10 @@ def make_knn(
 # enabled/disabled via command-line args.) 
 CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     'log-reg': ('Logistic Regression', make_logistic_reg),
+    'subset-log-reg': (
+        'Logistic Regression with forward subset selection',
+        make_forward_subset_logistic_reg,
+    ),
     'pruned-tree': (
         'Decision tree classifier with cost-complexity pruning',
         make_decision_tree,
@@ -357,8 +385,12 @@ def benchmark_classification(
     )
     with model_progress_bars(param_grids, cv=NUM_CV_FOLDS) as bars:
         for algorithm_id, (classifier, hyperparams) in classifiers.items():
+            preprocessing = (
+                'passthrough' if isinstance(classifier, ForwardSubsetClassifier)
+                else preprocessor
+            )
             pipe = Pipeline([
-                ('preprocessor', preprocessor),
+                ('preprocessor', preprocessing),
                 ('model', classifier),
             ])
             results = classify(
