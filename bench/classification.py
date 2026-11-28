@@ -8,6 +8,7 @@ from typing import Any, Protocol
 import numpy as np
 import polars as pl
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.decomposition import PCA
 from sklearn.ensemble import (
     AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier,
     RandomForestClassifier,
@@ -109,7 +110,13 @@ class DTWithPathPruning(ClassifierMixin, BaseEstimator):
         return self.tree_.predict(X)
 
 
-def make_decision_tree(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+def make_decision_tree(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> ClassifierSpec:
     return (
         DTWithPathPruning(min_samples_leaf=5, seed=seed),
         {'model__path_fraction': np.linspace(0.0, 1.0, 20)},
@@ -130,7 +137,13 @@ def make_bagged_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     )
 
 
-def make_adaboosted_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+def make_adaboosted_trees(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> ClassifierSpec:
     return (
         AdaBoostClassifier(
             estimator=DecisionTreeClassifier(),
@@ -144,7 +157,13 @@ def make_adaboosted_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSp
     )
 
 
-def make_gradboosted_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+def make_gradboosted_trees(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> ClassifierSpec:
     return (
         GradientBoostingClassifier(n_estimators=50, random_state=seed),
         {
@@ -154,13 +173,46 @@ def make_gradboosted_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierS
     )
 
 
-def make_random_forest(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+def make_pcc(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    min_train_rows,
+    **kwargs,
+) -> ClassifierSpec:
+    """
+    This already includes L2 regularization by default, since
+    LogisticRegression gives us that.
+    """
+    n_predictors = len(cat_cols) + len(num_cols)
+    max_components = min(max(1, n_predictors - 1), min_train_rows - 1)
+    return (
+        Pipeline([
+            ('pca', PCA(random_state=seed)),
+            ('logistic', LogisticRegression(max_iter=1000, random_state=seed)),
+        ]),
+        {
+            'model__pca__n_components': range(1, max_components + 1),
+            'model__logistic__C': np.logspace(-3, 2, 10),
+        },
+    )
+
+
+def make_random_forest(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    **kwargs,
+) -> ClassifierSpec:
     n_predictors = len(cat_cols) + len(num_cols)
     return (
         RandomForestClassifier(n_estimators=100, random_state=seed),
         {
             'model__max_depth': [5, 10, 20, 40, None],
-            'model__max_features': list(range(5, n_predictors // 2)) + ['sqrt'],
+            'model__max_features': list(range(5, n_predictors//2),
+            ) + ['sqrt'],
         },
     )
 
@@ -179,10 +231,20 @@ def make_svm(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
 # enabled/disabled via command-line args.) 
 CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     'log-reg': ('Logistic Regression', make_logistic_reg),
-    'pruned-tree': ('Decision tree classifier with cost-complexity pruning', make_decision_tree),
+    'pruned-tree': (
+        'Decision tree classifier with cost-complexity pruning',
+        make_decision_tree,
+    ),
     'bagged-trees': ('Bagged decision trees', make_bagged_trees),
     'adaboosted-trees': ('AdaBoosted decision trees', make_adaboosted_trees),
-    'gradboosted-trees': ('Gradient-boosted decision trees', make_gradboosted_trees),
+    'gradboosted-trees': (
+        'Gradient-boosted decision trees',
+        make_gradboosted_trees,
+    ),
+    'PCC-ridge': (
+        'Principal components classification (with ridge reg)',
+        make_pcc,
+    ),
     'RF': ('Random Forest', make_random_forest),
     'SVM': ('Support Vector Classification', make_svm),
 }
@@ -202,8 +264,8 @@ def classify(
     pipeline with various stages) on the given data, once for each distinct
     value combination in hyperparams.
 
-    Return the stats from the best (by macro F1) classifier in that set, along with
-    the hyperparams used and the estimator itself.
+    Return the stats from the best (by macro F1) classifier in that set, along
+    with the hyperparams used and the estimator itself.
     """
     grid = GridSearchCV(
         model,
