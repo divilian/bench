@@ -8,7 +8,10 @@ from typing import Any, Protocol
 import numpy as np
 import polars as pl
 from sklearn.base import BaseEstimator, ClassifierMixin
-from sklearn.ensemble import AdaBoostClassifier, BaggingClassifier, RandomForestClassifier
+from sklearn.ensemble import (
+    AdaBoostClassifier, BaggingClassifier, GradientBoostingClassifier,
+    RandomForestClassifier,
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import GridSearchCV
@@ -140,6 +143,16 @@ def make_adaboosted_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSp
     )
 
 
+def make_gradboosted_trees(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
+    return (
+        GradientBoostingClassifier(n_estimators=50, random_state=seed),
+        {
+            'model__learning_rate': np.logspace(-2, 0, 10),
+            'model__max_depth': range(1, 5),
+        },
+    )
+
+
 def make_random_forest(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     n_predictors = len(cat_cols) + len(num_cols)
     return (
@@ -158,6 +171,7 @@ CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     'pruned-tree': ('Decision tree classifier with cost-complexity pruning', make_decision_tree),
     'bagged-trees': ('Bagged decision trees', make_bagged_trees),
     'adaboosted-trees': ('AdaBoosted decision trees', make_adaboosted_trees),
+    'gradboosted-trees': ('Gradient-boosted decision trees', make_gradboosted_trees),
     'RF': ('Random Forest', make_random_forest),
 }
 
