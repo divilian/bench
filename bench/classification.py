@@ -16,6 +16,7 @@ from sklearn.ensemble import (
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import GridSearchCV
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
@@ -227,6 +228,22 @@ def make_svm(cat_cols, num_cols, *, seed, **kwargs) -> ClassifierSpec:
     )
 
 
+def make_knn(
+    cat_cols,
+    num_cols,
+    *,
+    seed,
+    min_train_rows: int,
+    **kwargs,
+) -> ClassifierSpec:
+    return (
+        KNeighborsClassifier(),
+        {
+            'model__n_neighbors': range(1, min(100, min_train_rows) + 1),
+        },
+    )
+
+
 # *The master list of algorithms Bench will perform. (These can be
 # enabled/disabled via command-line args.) 
 CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
@@ -247,6 +264,7 @@ CLASSIFIER_FACTORIES: dict[str, tuple[str, ClassifierFactory]] = {
     ),
     'RF': ('Random Forest', make_random_forest),
     'SVM': ('Support Vector Classification', make_svm),
+    'kNN': ('k-nearest-neighbors', make_knn),
 }
 
 
